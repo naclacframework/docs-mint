@@ -1,0 +1,197 @@
+---
+title: "Zero-copy safety model"
+description: "Learn how Naclac validates zero-copy account bytes at load time, what PodValidate checks, and how compile-time guards protect the SBF stack."
+sidebarTitle: "Safety model"
+---
+
+Zero-copy avoids deserialization by casting account bytes directly to Rust types. That speed comes with safety obligations: every byte pattern must be a valid value, and the cast must be sound at any address. Naclac handles this through `PodValidate`, compile-time layout checks, and stack-frame guards.
+
+## PodValidate
+
+`PodValidate` is the trait that rejects malformed stored bytes before they are cast to a type. It runs once, on the raw bytes, where bytes enter a program: at account load, on instruction arguments, and on stored enum variants. Inside a handler, accessors can then rely on valid contents.
+
+```rust pod/src/validate.rs
+pub trait PodValidate {
+    const TRIVIAL: bool = false;
+    fn validate_bytes(bytes: &[u8]) -> Result<(), PodError>;
+}
+```
+
+Plain integers, floats, and `Address` are trivially valid: `TRIVIAL` is `true` and `validate_bytes` is a no-op. Types with restricted values override it:
+
+- `Bool` rejects any byte except 0 or 1.
+- `Opt<T>` rejects a tag outside 0 or 1, and validates the value bytes when the tag is 1.
+- `FixedVec<T, N>` rejects a stored length above `N`, then validates every live element.
+- `FixedString<N>` rejects a stored length above `N` (UTF-8 validation happens on read, not here).
+- `ZcEnum<E>` stores are trivially valid at the byte level because `get` decodes and returns `InvalidEnumValue` for bad tags.
+
+```rust pod/src/fixed_vec.rs
+impl<T: Pod + PodValidate, const N: usize> PodValidate for FixedVec<T, N> {
+    fn validate_bytes(bytes: &[u8]) -> Result<(), PodError> {
+        let stored = usize::from(u16::from_le_bytes([bytes[0], bytes[1]]));
+        if stored > N {
+            return Err(PodError::InvalidLength);
+        }
+        if !T::TRIVIAL {
+            let size = size_of::<T>();
+            for index in 0..stored {
+                T::validate_bytes(&bytes[2 + index * size..2 + (index + 1) * size])?;
+            }
+        }
+        Ok(())
+    }
+}
+```
+
+For structs, `#[defined_type]` and `#[account]` generate a `PodValidate` impl that validates each field at its offset. The impl never forms a reference to a packed field.
+
+```rust syn/src/zc_codegen/pod_validate.rs
+impl #core::PodValidate for #ident {
+    const TRIVIAL: bool = true #(&& <#field_tys as #core::PodValidate>::TRIVIAL)*;
+
+    fn validate_bytes(bytes: &[u8]) -> Result<(), #core::PodError> {
+        if Self::TRIVIAL { return Ok(()); }
+        #(
+            <#field_tys as #core::PodValidate>::validate_bytes(
+                &bytes[::core::mem::offset_of!(#ident, #members)..]
+                    [..::core::mem::size_of::<#field_tys>()],
+            )?;
+        )*
+        Ok(())
+    }
+}
+```
+
+## What is checked at load time
+
+When `Account<T>::try_from` loads a zero-copy account, it performs four checks in order:
+
+1. **Size**: the data must be at least `discriminator.len() + size_of::<T>()` long.
+2. **Discriminator**: the leading bytes must match `T::DISCRIMINATOR`.
+3. **Alignment**: `T::assert_layout` confirms `align_of::<T>() == 1` at compile time.
+4. **Stored validity**: `T::check_stored` calls `PodValidate::validate_bytes` on the body.
+
+If any check fails, the loader returns an error and the handler never sees the account. After construction, `Deref` and `DerefMut` are single pointer dereferences with no repeated validation.
+
+## Compile-time layout proofs
+
+The `#[account]` and `#[defined_type]` macros emit three kinds of compile-time assertions for zero-copy structs.
+
+### Struct size and alignment
+
+A `const` assertion verifies the struct's size equals the sum of its field sizes and its alignment is 1. If the compiler inserts padding, the build fails with a clear error naming the struct.
+
+```rust syn/src/zc_codegen/struct_checks.rs
+const _: () = {
+    assert!(::core::mem::size_of::<#ident>() == (#size_sum), "...has padding...");
+    assert!(::core::mem::align_of::<#ident>() == 1, "...must have alignment 1...");
+};
+```
+
+### Field type constraints
+
+A second `const` assertion checks that every field implements `ZcField` (that is, `Pod`). This produces a diagnostic at the field's type when you accidentally use `Vec`, `String`, or a plain `bool`.
+
+```rust syn/src/zc_codegen/struct_checks.rs
+const _: fn() = || {
+    fn assert_impl<T: #core::ZcField>() {}
+    #(assert_impl::<#field_tys>();)*
+};
+```
+
+### Enum repr requirement
+
+A zero-copy `#[defined_type]` enum must carry an explicit integer `repr` such as `#[repr(u8)]`. Without one, the macro emits a compile error.
+
+```rust derive/src/defined_type/zero_copy.rs
+fn missing_repr(input: &syn::DeriveInput, cfg: &TokenStream) -> TokenStream {
+    let error = syn::Error::new_spanned(
+        &input.ident,
+        "Naclac Error: a zero-copy `#[defined_type]` enum needs an explicit `#[repr(u8)]` \
+         (or another integer type) to fix its tag width.",
+    )
+    .to_compile_error();
+    // ...
+}
+```
+
+## Stack safety
+
+On the Borsh and Wincode layouts, the derive macro emits compile-time stack-frame guards to prevent SBF stack overflow. Zero-copy accounts do not heap-allocate, so these guards are omitted for the `bytemuck` layout. However, large `#[derive(Accounts)]` structs can still blow the stack if many account fields are loaded at once.
+
+For Borsh/Wincode, two limits apply:
+
+- **Per-field**: no single data-carrying field may exceed 300 bytes.
+- **Aggregate**: the sum of all data-carrying fields must not exceed 1700 bytes.
+
+When a field is too large, wrap it in `Box<Account<T>>`. Boxing stores only a pointer on the stack, moving the account data to the heap.
+
+```rust tests/stack-safety/variants/src/instructions/init_big.rs
+#[derive(Accounts)]
+pub struct InitBig {
+    #[account(mut)]
+    pub payer: Signer,
+
+    #[account(
+        init,
+        payer = payer,
+        space = 8 + core::mem::size_of::<BigData>(),
+        seeds = [SEED_BIG],
+        bump
+    )]
+    pub big: Box<Account<BigData>>,
+
+    pub system_program: Program<System>,
+}
+```
+
+```rust tests/stack-safety/variants/src/instructions/touch_big.rs
+#[derive(Accounts)]
+pub struct TouchBig {
+    #[account(mut)]
+    pub big: Box<Account<BigData>>,
+}
+```
+
+For zero-copy programs, the same boxing mechanism works on Solana (where `Box` is available). On Pinocchio, zero-copy accounts are `Copy` and do not carry the same stack risk because they are pointer-sized wrappers.
+
+## Kani proofs
+
+The `naclac-pod` crate includes Kani formal-verification harnesses that prove safety properties for every possible input within stated bounds. Run them with `cargo kani -p naclac-pod`.
+
+Proved properties include:
+
+- ` validation_accepts_exactly_the_lengths_within_capacity`: `FixedVec` and `FixedString` validation matches the capacity boundary.
+- `length_never_exceeds_capacity`: a loaded list's length is always within its capacity.
+- `get_is_some_exactly_inside_the_length`: `get(index)` returns `Some` exactly when `index < len()`.
+- `push_then_pop_restores_the_list`: pushing then popping returns the list to its original length.
+- `pop_zeroes_the_freed_slot`: `pop` zeroes the slot it removed.
+- `truncate_zeroes_exactly_the_removed_slots`: `truncate` zeroes every removed slot.
+- `remove_keeps_the_order_of_the_others`: `remove` preserves the order of remaining elements.
+- `swap_remove_fills_the_hole_with_the_last_element`: `swap_remove` places the last element into the removed position.
+- `set_and_extend_never_change_the_list_when_they_fail`: failed `try_set_from_slice` and `try_extend_from_slice` leave the list unchanged.
+- `string_truncate_never_ends_inside_a_character`: `FixedString::truncate` never splits a UTF-8 sequence.
+- `opt_reads_some_exactly_for_tag_one`: `Opt::is_some` is true exactly when the tag byte is 1.
+- `opt_none_and_cleared_slots_are_all_zero`: clearing an `Opt` zeroes all bytes.
+- `bool_reads_nonzero_as_true_and_writes_canonically`: `Bool` reads any non-zero byte as true and writes exactly 0 or 1.
+
+These proofs cover all byte values, not a sample, and complement the compile-time checks and the runtime validation at account load.
+
+## Error mapping
+
+`PodError` variants map to framework error codes or built-in program errors:
+
+| Error | Code | Maps to |
+| --- | --- | --- |
+| `CapacityExceeded` | 10_032 | `ProgramError::Custom(10032)` |
+| `InvalidUtf8` | 10_033 | `ProgramError::Custom(10033)` |
+| `InvalidInstructionData` | 10_012 | `ProgramError::Custom(10012)` |
+| `InvalidEnumValue` | none | `ProgramError::InvalidAccountData` |
+| `InvalidLength` | none | `ProgramError::InvalidAccountData` |
+| `InvalidTag` | none | `ProgramError::InvalidAccountData` |
+
+## Next steps
+
+- Review the account byte layout and opt-in process in [Account layout](/zero-copy/account-layout).
+- Browse the Pod type reference in [Pod types](/zero-copy/pod-types).
+- See how fixed-capacity collections are used in practice in [Dynamic fields](/zero-copy/dynamic-fields).

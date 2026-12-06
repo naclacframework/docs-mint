@@ -1,0 +1,174 @@
+---
+title: "Type mapping"
+description: "Reference tables showing how Rust types map to IDL types, TypeScript client types, and generated Rust client types, across Naclac's three serialization layouts."
+sidebarTitle: "Type mapping"
+---
+
+Naclac programs use the same Rust source for three serialization layouts (borsh, wincode, and bytemuck/zero-copy), but the IDL and generated client types differ when a layout requires a different on-chain representation. This page shows the mapping for every supported Rust type.
+
+## Primitive types
+
+These types have the same IDL shape in every layout. The generated Rust and TypeScript clients differ only for zero-copy programs, where `bool` becomes `Bool`.
+
+| Rust type | IDL type | TypeScript (all layouts) | Rust client (borsh / wincode) | Rust client (zero-copy) |
+| --- | --- | --- | --- | --- |
+| `u8` | `"u8"` | `number` | `u8` | `u8` |
+| `u16` | `"u16"` | `number` | `u16` | `u16` |
+| `u32` | `"u32"` | `number` | `u32` | `u32` |
+| `u64` | `"u64"` | `bigint \| number` | `u64` | `u64` |
+| `u128` | `"u128"` | `bigint \| number` | `u128` | `u128` |
+| `i8` | `"i8"` | `number` | `i8` | `i8` |
+| `i16` | `"i16"` | `number` | `i16` | `i16` |
+| `i32` | `"i32"` | `number` | `i32` | `i32` |
+| `i64` | `"i64"` | `bigint \| number` | `i64` | `i64` |
+| `i128` | `"i128"` | `bigint \| number` | `i128` | `i128` |
+| `f32` | `"f32"` | `number` | `f32` | `f32` |
+| `f64` | `"f64"` | `number` | `f64` | `f64` |
+| `usize` | `"u64"` | `number` | `usize` | `usize` |
+| `isize` | `"i64"` | `number` | `isize` | `isize` |
+| `bool` | `"bool"` | `boolean` | `bool` | `Bool` |
+| `Address` | `"publicKey"` | `naclac.Address \| string` | `Address` | `Address` |
+
+The `Bool` type is a one-byte `Pod` wrapper stored as 0 or 1. It is used only in zero-copy programs because a plain Rust `bool` is not safe to read from arbitrary account bytes.
+
+```rust pod/src/bool_.rs
+pub struct Bool(pub u8);
+```
+
+## Strings and byte slices
+
+String and bytes types diverge the most between layouts. Borsh and wincode use heap-allocated `String` and `Vec<u8>`. Zero-copy uses inline fixed-capacity types or zero-allocation views.
+
+| Rust type | Layout | IDL type | TypeScript | Rust client (offchain) | Rust client (CPI) |
+| --- | --- | --- | --- | --- | --- |
+| `String` | borsh / wincode | `"string"` | `string` | `String` | `String` |
+| `String` | zero-copy | `not supported` | `not supported` | `not supported` | `not supported` |
+| `FixedString<N>` | zero-copy | `"string"` with `slots: N` | `string` | `FixedString<N>` | `FixedString<N>` |
+| `Vec<u8>` | borsh / wincode | `{ "vec": "u8" }` | `Uint8Array` | `Vec<u8>` | `Vec<u8>` |
+| `Vec<u8>` | zero-copy | `not supported` | `not supported` | `not supported` | `not supported` |
+| `[u8; N]` | all | `{ "array": ["u8", N] }` | `string \| Uint8Array` | `[u8; N]` | `[u8; N]` |
+| `&[u8]` | zero-copy | `"bytes"` | `Uint8Array` | `&[u8]` | `&[u8]` |
+| `ZcString<N>` | zero-copy | `"string"` with `maxLen: N` | `string` | `ZcString` | `ZcString` |
+
+`FixedString<N>` stores a two-byte length followed by `N` byte slots inline. `ZcString<N>` is a zero-allocation view into instruction data: a pointer and length with no owned bytes.
+
+```rust examples/types-lab/variants/zc/src/state.rs
+pub name: FixedString<16>,
+```
+
+```rust examples/types-lab/variants/zc/src/types.rs
+pub struct Entry {
+    pub scores: FixedVec<u64, 4>,
+    pub name: FixedString<8>,
+}
+```
+
+## Collections
+
+Vectors and arrays map differently depending on whether the layout supports dynamic sizing.
+
+| Rust type | Layout | IDL type | TypeScript | Rust client (offchain) | Rust client (CPI) |
+| --- | --- | --- | --- | --- | --- |
+| `Vec<T>` | borsh / wincode | `{ "vec": T }` | `Array<T>` | `Vec<T>` | `Vec<T>` |
+| `Vec<T>` | zero-copy | `not supported` | `not supported` | `not supported` | `not supported` |
+| `FixedVec<T, N>` | zero-copy | `"vec"` with `slots: N` | `Array<T>` | `FixedVec<T, N>` | `FixedVec<T, N>` |
+| `[T; N]` | all | `{ "array": [T, N] }` | `Array<T>` | `[T; N]` | `[T; N]` |
+| `ZcVec<T, N>` | zero-copy | `"vec"` with `maxLen: N` | `Array<T>` | `ZcVec<T>` | `ZcVec<T>` |
+
+`FixedVec<T, N>` is an inline vector of at most `N` elements, stored as a two-byte length plus `N` slots. `ZcVec<T, N>` is a view into instruction data with no owned bytes.
+
+```rust examples/types-lab/variants/zc/src/state.rs
+pub scores: FixedVec<u64, 4>,
+pub members: FixedVec<Address, 3>,
+pub flags: FixedVec<Bool, 8>,
+```
+
+## Option types
+
+Option behaves differently across layouts because zero-copy requires a fixed-size wire representation.
+
+| Rust type | Layout | IDL type | TypeScript | Rust client (offchain) | Rust client (CPI) |
+| --- | --- | --- | --- | --- | --- |
+| `Option<T>` | borsh / wincode | `{ "option": T }` | `T \| null` | `Option<T>` | `Option<T>` |
+| `Option<T>` | zero-copy | `not supported` | `not supported` | `not supported` | `not supported` |
+| `Opt<T>` | zero-copy | `"defined"` (`Opt<T>` struct) | `T \| null` | `Opt<T>` | `Opt<T>` |
+
+`Opt<T>` is a zero-copy optional: one tag byte plus the value, packed with no padding. It is `Pod` when `T` is `Pod`.
+
+```rust examples/types-lab/variants/zc/src/state.rs
+pub maybe_u64: Opt<u64>,
+pub maybe_color: Opt<ZcEnum<Color>>,
+```
+
+## Enums
+
+Plain Rust enums are not `Pod`, so zero-copy stores them through `ZcEnum<E>`.
+
+| Rust type | Layout | IDL type | TypeScript | Rust client (offchain) | Rust client (CPI) |
+| --- | --- | --- | --- | --- | --- |
+| `MyEnum` | borsh / wincode | `"defined": "MyEnum"` | `MyEnum` | `MyEnum` | `MyEnumCpi` |
+| `MyEnum` | zero-copy | `"defined": "MyEnum"` | `MyEnum` | `MyEnum` | `MyEnumCpi` |
+| `ZcEnum<MyEnum>` | zero-copy | `"defined": "MyEnum"` | `MyEnum` | `ZcEnum<MyEnum>` | `ZcEnum<MyEnum>` |
+
+The Rust client generates both offchain (`MyEnum`) and CPI (`MyEnumCpi`) versions because the underlying `Address`/`Bool` types differ between the two feature sets. For zero-copy struct fields, the generator emits `ZcEnum<MyEnum>` automatically.
+
+```rust examples/types-lab/variants/zc/src/state.rs
+pub color: ZcEnum<Color>,
+pub action: ZcEnum<Action>,
+pub level: ZcEnum<Level>,
+```
+
+## Defined structs
+
+User-defined structs created with `#[defined_type]` appear in the IDL as `"defined": "Name"` and are generated in both TypeScript and Rust clients.
+
+| Rust type | Layout | IDL type | TypeScript | Rust client (offchain) | Rust client (CPI) |
+| --- | --- | --- | --- | --- | --- |
+| `MyStruct` | borsh / wincode | `"defined": "MyStruct"` | `MyStruct` | `MyStruct` | `MyStructCpi` |
+| `MyStruct` | zero-copy | `"defined": "MyStruct"` | `MyStruct` | `MyStruct` | `MyStructCpi` |
+
+A struct that contains only `Pod` fields gets `bytemuck::Pod` and `bytemuck::Zeroable` impls in the zero-copy Rust client. Structs with dynamic fields (`String`, `Vec`) stay heap-allocated.
+
+```rust examples/types-lab/variants/zc/src/types.rs
+#[defined_type]
+pub struct Limits {
+    pub min: u64,
+    pub max: u64,
+    pub mode: ZcEnum<Color>,
+}
+```
+
+## Type aliases
+
+A type alias maps to the IDL type of the underlying type. `type Amount = u64;` appears as `"u64"` in the IDL, not as a defined type.
+
+```rust idl/src/idl_type.rs
+type Amount = u64;
+const LEN: usize = 3;
+
+assert!(<Amount as NaclacIdlType>::idl_type() == serde_json::json!("u64"));
+assert!(<[u8; LEN] as NaclacIdlType>::idl_type() == serde_json::json!({ "array": ["u8", 3] }));
+```
+
+## Reading the generated IDL
+
+The IDL JSON stores the layout in `metadata.serialization`: `"borsh"`, `"wincode"`, or `"bytemuck"`. The `client-gen` crate reads this field to decide which Rust and TypeScript mappings to emit. Zero-copy fields that carry a capacity (like `FixedVec<T, N>` or `FixedString<N>`) include a `slots` key on the field, while instruction argument views (`ZcVec`, `ZcString`) include `maxLen`.
+
+```json
+{
+  "name": "scores",
+  "type": { "vec": "u64" },
+  "slots": 4
+}
+```
+
+## Unsupported combinations
+
+Some type and layout combinations are rejected at compile time:
+
+- `Vec<T>` and `String` in a zero-copy `#[account]` struct: the macro emits an error telling you to use `FixedVec`, `FixedString`, or a fixed-size array.
+- `ZcVec<T>` and `ZcString` as stored fields: they are views into instruction data and own no bytes, so they cannot be account fields. Use `FixedVec`/`FixedString` instead.
+- `Option<T>` in a zero-copy `#[account]` struct: use `Opt<T>` instead.
+- `bool` in a zero-copy `#[account]` struct: use `Bool` instead.
+
+See the [types-lab example](/examples) for a program that exercises every supported combination in both heap and zero-copy variants.

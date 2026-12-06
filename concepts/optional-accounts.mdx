@@ -1,0 +1,213 @@
+---
+title: "Optional Accounts"
+description: "How to declare optional accounts with Option<Account<T>>, sentinel behavior, and client-side usage."
+sidebarTitle: "Optional Accounts"
+---
+
+Sometimes an instruction needs an account only in certain cases. Naclac lets you mark any field as optional by wrapping it in `Option<...>`. When the caller omits the account, the framework substitutes the program's own address as a sentinel and skips every check for that slot, including `mut`, signer, and ownership validation.
+
+## Declaring an optional account
+
+Add `Option<...>` around any account wrapper. The derive macro detects the outer `Option` segment and generates a sentinel gate for that field.
+
+```rust tests/optional-accounts/variants/full/src/instructions/touch_optional.rs
+#[derive(Accounts)]
+pub struct TouchOptional {
+    #[account(mut)]
+    pub thing: Option<Account<Thing>>,
+}
+
+pub fn touch_optional(ctx: Context<TouchOptional>) -> Result {
+    if let Some(thing) = ctx.accounts.thing.as_mut() {
+        thing.value += 1;
+    }
+    Ok(())
+}
+```
+
+If the caller passes the program's own address in the `thing` slot, `ctx.accounts.thing` is `None`. If a real account is passed, it is loaded and validated exactly like a non-optional `Account<Thing>` field. Optionality only gates whether loading happens, not how thoroughly the account is checked.
+
+<Note>
+  The sentinel is the executing program's own address (`ID`). The caller must still provide exactly one account per declared slot in declared order. Omitting an optional account means passing the program ID in that position, not dropping the slot.
+</Note>
+
+## Optional accounts with constraints
+
+Optional accounts work with every constraint that Naclac supports, including `init`, `init_if_needed`, `close`, and `realloc`. This lets a single instruction discriminate support creation or closure of a PDA without changing the instruction signature.
+
+### Initialize an optional PDA
+
+```rust tests/optional-accounts/variants/full/src/instructions/init_optional_thing.rs
+#[derive(Accounts)]
+pub struct InitOptionalThing {
+    #[account(mut)]
+    pub payer: Signer,
+
+    #[account(
+        init,
+        payer = payer,
+        seeds = [SEED_OPTIONAL_THING]
+    )]
+    pub optional_thing: Option<Account<Thing>>,
+
+    pub system_program: Program<System>,
+}
+
+pub fn init_optional_thing(ctx: Context<InitOptionalThing>) -> Result {
+    if let Some(optional_thing) = ctx.accounts.optional_thing.as_mut() {
+        optional_thing.value = 42;
+    }
+    Ok(())
+}
+```
+
+When the caller passes a real, not-yet-existing PDA address in that slot, the `init` logic runs inside the sentinel's `Some` branch and creates the account. When the caller passes the sentinel, the creation CPI is skipped entirely.
+
+### Close an optional account
+
+```rust tests/optional-accounts/variants/full/src/instructions/close_optional_thing.rs
+#[derive(Accounts)]
+pub struct CloseOptionalThing {
+    #[account(mut)]
+    pub payer: Signer,
+
+    #[account(mut, close = payer)]
+    pub optional_thing: Option<Account<Thing>>,
+}
+
+pub fn close_optional_thing(_ctx: Context<CloseOptionalThing>) -> Result {
+    Ok(())
+}
+```
+
+Close logic runs during `teardown()`, after `self` exists. The generated code wraps the close operation in `if let Some(__target) = self.optional_thing { ... }`, so an absent optional account is silently skipped.
+
+### Realloc an optional account
+
+```rust tests/optional-accounts/variants/full/src/instructions/realloc_optional_thing.rs
+#[derive(Accounts)]
+#[instruction(new_space: u64)]
+pub struct ReallocOptionalThing {
+    #[account(mut)]
+    pub payer: Signer,
+
+    #[account(
+        mut,
+        realloc = new_space as usize,
+        realloc::payer = payer
+    )]
+    pub optional_thing: Option<Account<Thing>>,
+
+    pub system_program: Program<System>,
+}
+
+pub fn realloc_optional_thing(_ctx: Context<ReallocOptionalThing>, _new_space: u64) -> Result {
+    Ok(())
+}
+```
+
+Like `close`, `realloc` runs in `teardown()` and is wrapped in the same `if let Some(...)` guard. A present optional account is resized exactly like a required one; an absent one is skipped.
+
+## Relations on optional accounts
+
+Relational constraints such as `authority = authority` are also gated behind the sentinel check. If the account is absent, the relation is not evaluated.
+
+```rust tests/optional-accounts/variants/full/src/instructions/touch_owned.rs
+#[derive(Accounts)]
+pub struct TouchOwned {
+    pub authority: Signer,
+
+    #[account(mut, authority = authority)]
+    pub owned: Option<Account<Owned>>,
+}
+
+pub fn touch_owned(ctx: Context<TouchOwned>) -> Result {
+    if let Some(owned) = ctx.accounts.owned.as_mut() {
+        owned.value += 1;
+    }
+    Ok(())
+}
+```
+
+When `owned` is present, the `authority = authority` relation runs and rejects a mismatched signer. When `owned` is absent, the relation is skipped and the instruction succeeds as a no-op.
+
+## Multiple optional fields
+
+You can declare two or more independent optional fields in the same struct. Two absent optional mutable fields both carry the same sentinel address, but the duplicate-mutable-account guard recognizes that a repeated sentinel is not a real alias.
+
+```rust tests/optional-accounts/variants/full/src/instructions/touch_two_optional.rs
+#[derive(Accounts)]
+pub struct TouchTwoOptional {
+    #[account(mut)]
+    pub thing_a: Option<Account<Thing>>,
+
+    #[account(mut)]
+    pub thing_b: Option<Account<Thing>>,
+}
+
+pub fn touch_two_optional(ctx: Context<TouchTwoOptional>) -> Result {
+    if let Some(thing_a) = ctx.accounts.thing_a.as_mut() {
+        thing_a.value += 1;
+    }
+    if let Some(thing_b) = ctx.accounts.thing_b.as_mut() {
+        thing_b.value += 1;
+    }
+    Ok(())
+}
+```
+
+Passing the same real account into two optional mutable slots is still rejected as a duplicate-mutable collision, exactly as it would be for two required mutable fields.
+
+## Box inside Option
+
+`Option<Box<Account<T>>>` works without macro changes because the outer `Option` is what the sentinel codegen looks at. The unwrapped inner type becomes `Box<Account<Thing>>`, and Naclac's existing blanket impls for `Box<T>` handle the rest.
+
+```rust tests/optional-accounts/variants/full/src/instructions/touch_boxed_optional.rs
+#[derive(Accounts)]
+pub struct TouchBoxedOptional {
+    #[account(mut)]
+    pub thing: Option<Box<Account<Thing>>>,
+}
+
+pub fn touch_boxed_optional(ctx: Context<TouchBoxedOptional>) -> Result {
+    if let Some(thing) = ctx.accounts.thing.as_mut() {
+        thing.value += 1;
+    }
+    Ok(())
+}
+```
+
+<Note>
+  This is only meaningful for layouts that hold decoded data (Borsh, Wincode, and zero-copy on the Solana runtime). Zero-copy on Pinocchio is already pointer-sized and has no `Box<T>` impls, so that mode uses the `nobox` variant.
+</Note>
+
+## IDL and client representation
+
+The IDL marks optional accounts with `"optional": true`. The generated Rust client uses `Option<Address>` for off-chain builders and `Option<CpiHandle>` / `Option<CpiHandleMut>` for CPI structs.
+
+```rust client-gen/src/rust/instructions/offchain.rs
+pub struct TouchOptionalAccounts {
+    pub thing: Option<naclac_client::Address>,
+}
+```
+
+A `None` optional account fills its slot with the program ID rather than omitting it, so every subsequent account stays at its declared position.
+
+```rust client-gen/src/rust/instructions/cpi.rs
+// optional account is filled with the target program's own address
+// in the fixed-size call
+```
+
+## Common patterns
+
+| Pattern | Approach |
+| --- | --- |
+| Skip an operation when an account is absent | Wrap the operation in `if let Some(acc) = ctx.accounts.field.as_mut() { ... }` |
+| Create a PDA conditionally | Use `init` on an `Option<Account<T>>` field |
+| Close an account conditionally | Use `close = dest` on an `Option<Account<T>>` field |
+| Resize an account conditionally | Use `realloc` on an `Option<Account<T>>` field |
+| Guard a relation conditionally | Place the relation on the optional field; it is evaluated only when present |
+
+---
+
+Next steps: learn how to access accounts not declared in the struct through [Remaining accounts](/concepts/remaining-accounts), or review the full set of constraints in [Account constraints](/concepts/account-constraints).

@@ -1,6 +1,6 @@
 ---
 title: "Errors"
-description: "Define custom errors with"
+description: "Define custom error codes and handle framework failures in Naclac programs."
 sidebarTitle: "Errors"
 ---
 
@@ -10,12 +10,12 @@ Naclac splits errors into two namespaces so user and framework failures never co
 
 Mark an enum with `#[error_code]` to turn it into a set of custom error codes. Doc comments on each variant become the human-readable error message in the generated IDL.
 
-```rust programs/counter/src/errors.rs
+```rust examples/counter/programs/counter/src/errors.rs
 #[error_code]
 pub enum CounterError {
-    /// User is not authorized to perform this action
+    /// User is not authorized to perform this action.
     Unauthorized,
-    /// Counter would underflow below zero
+    /// Counter value cannot be decremented below zero.
     Underflow,
 }
 ```
@@ -26,11 +26,18 @@ With no explicit discriminants, `#[error_code]` assigns sequential codes startin
 
 Use `require!` inside instruction bodies to assert conditions and return an error when they fail.
 
-```rust programs/counter/src/instructions/increment.rs
-pub fn increment(ctx: Context<Increment>, amount: u64) -> Result {
-    require!(amount > 0, CounterError::InvalidAmount);
-    require!(ctx.accounts.counter.count >= amount, CounterError::Underflow);
-    ctx.accounts.counter.count -= amount;
+```rust tests/error-codes/variants/src/instructions/check_amount.rs
+use naclac_lang::prelude::*;
+use crate::errors::TestError;
+
+#[derive(Accounts)]
+pub struct CheckAmount {
+    pub payer: Signer,
+}
+
+pub fn check_amount(_ctx: Context<CheckAmount>, amount: u64) -> Result {
+    require!(amount > 0, TestError::ZeroAmount);
+    require!(amount <= 1000, TestError::TooLarge);
     Ok(())
 }
 ```
@@ -42,11 +49,20 @@ pub fn increment(ctx: Context<Increment>, amount: u64) -> Result {
 Account constraints can emit a custom error instead of the default framework error. Append `@ MyError::Variant` to any relation constraint.
 
 ```rust tests/accounts-constraints/variants/heap/src/instructions/related_vault_custom_error.rs
+use naclac_lang::prelude::*;
+use crate::state::Vault;
+use crate::errors::VaultError;
+
 #[derive(Accounts)]
 pub struct RelatedVaultCustomError {
     #[account(mut, admin = authority @ VaultError::WrongAdmin)]
     pub vault: Account<Vault>,
     pub authority: Signer,
+}
+
+pub fn related_vault_custom_error(ctx: Context<RelatedVaultCustomError>) -> Result {
+    ctx.accounts.vault.value += 1;
+    Ok(())
 }
 ```
 
@@ -69,6 +85,19 @@ Common framework errors include:
 | `InvalidAccountDiscriminator` | 22 | Account discriminator mismatch |
 | `DeserializationFailed` | 23 | Layout mismatch during account loading |
 | `SerializationFailed` | 24 | Layout mismatch during account storing |
+| `ConstraintDuplicateMutableAccount` | 25 | Same mutable account passed twice |
+| `ConstraintClose` | 26 | Close constraint failed |
+| `TooManyExtraAccounts` | 29 | Extra accounts limit exceeded |
+| `TooManyCpiAccounts` | 30 | CPI accounts limit exceeded |
+| `TooManyAccountEntries` | 31 | Account entries limit exceeded |
+| `CapacityExceeded` | 32 | Fixed-capacity type overflow |
+| `InvalidUtf8` | 33 | Invalid UTF-8 in string |
+| `ConstraintDuplicateAccount` | 34 | Same account passed twice |
+| `ConstraintTokenMint` | 35 | Token mint constraint failed |
+| `ConstraintTokenAuthority` | 36 | Token authority constraint failed |
+| `ConstraintMintDecimals` | 37 | Mint decimals mismatch |
+| `ConstraintMintAuthority` | 38 | Mint authority constraint failed |
+| `ConstraintMintFreezeAuthority` | 39 | Mint freeze authority constraint failed |
 
 The full enumeration lives in `core/src/error.rs`.
 
@@ -89,13 +118,14 @@ fn assert_custom_code(result: Result<NaclacTransactionMetadata, NaclacClientErro
         Err(NaclacClientError::TransactionFailed {
             instruction_err: InstructionError::Custom(code),
             ..
-        }) => assert_eq!(code, expected),
-        other => panic!("expected Custom({expected}), got {other:?}"),
+        }) => assert_eq!(code, expected, "wrong custom error code"),
+        other => panic!("expected a Custom({expected}) transaction failure, got {other:?}"),
     }
 }
 
 assert_custom_code(zero_result, 6000);      // TestError::ZeroAmount
 assert_custom_code(too_large_result, 6002); // TestError::TooLarge
+assert_custom_code(unauthorized_result, 6001); // TestError::Unauthorized
 assert_custom_code(wrong_address_result, 10003); // ConstraintAddress on field 0
 ```
 

@@ -4,7 +4,16 @@ description: "Use Naclac's token feature to interact with SPL Token, Token-2022,
 sidebarTitle: "Tokens"
 ---
 
-Naclac's `token` feature gives you declarative account constraints and type-safe CPI helpers for SPL Token, Token-2022, and the Associated Token Program. Enable it in `naclac-lang` (it is on by default under the `pinocchio` and `solana` features) and import everything through the prelude.
+Naclac's `token` feature gives you declarative account constraints and type-safe CPI helpers for SPL Token, Token-2022, and the Associated Token Program. Enable it in `naclac-lang` and import everything through the prelude.
+
+<Note>
+  Enable the `token` feature in your program's `Cargo.toml`:
+
+  ```toml Cargo.toml
+  [dependencies]
+  naclac-lang = { version = "0.1.0", features = ["token"] }
+  ```
+</Note>
 
 ```rust
 use naclac_lang::prelude::*;
@@ -108,7 +117,7 @@ pub fn transfer_tokens(ctx: Context<TransferTokens>, amount: u64) -> Result {
     let decimals = ctx.accounts.mint.decimals();
 
     ctx.accounts.token_program.transfer_checked_signed(
-        TransferCheckedAccounts {
+        naclac_lang::prelude::TransferCheckedAccounts {
             from: &mut ctx.accounts.from,
             mint: &ctx.accounts.mint,
             to: &mut ctx.accounts.to,
@@ -122,36 +131,89 @@ pub fn transfer_tokens(ctx: Context<TransferTokens>, amount: u64) -> Result {
 }
 ```
 
-Available methods include `transfer_checked`, `transfer_checked_signed`, `mint_to`, `mint_to_signed`, `burn`, `burn_signed`, `close_account`, `approve`, `revoke`, `freeze_account`, `thaw_account`, `set_authority`, `sync_native`, and `initialize_account`.
+Available methods include `transfer_checked`, `transfer_checked_signed`, `mint_to`, `mint_to_signed`, `burn`, `burn_signed`, `close_account`, `close_account_signed`, `approve`, `approve_signed`, `revoke`, `revoke_signed`, `freeze_account`, `freeze_account_signed`, `thaw_account`, `thaw_account_signed`, `set_authority`, `set_authority_signed`, `sync_native`, `initialize_account`, and `initialize_account_signed`.
 
 ## Token-2022 and extensions
 
 Use `Program<Token2022>` or `Interface<TokenInterface>` to target Token-2022. The `naclac-token` extensions module exposes CPI helpers for every Token-2022 extension: transfer fees, transfer hooks, interest-bearing mints, memo transfers, permanent delegates, non-transferable mints, CPI guard, default account state, group pointers, metadata pointers, pausable, permissioned burn, scaled UI amount, immutable owner, mint close authority, and token metadata.
 
-```rust
-use naclac_lang::prelude::*;
+```rust tests/token/variants/pin/src/instructions/create_mint2022_with_transfer_fee.rs
+#[instruction_args]
+pub struct CreateMint2022WithTransferFeeArgs {
+    pub id: u64,
+    pub decimals: u8,
+    pub transfer_fee_basis_points: u16,
+    pub maximum_fee: u64,
+}
 
-// Mint with a transfer fee config
-#[account(
-    init,
-    payer = payer,
-    mint::decimals = 6,
-    mint::authority = authority,
-    extensions::transfer_fee::config = TransferFeeConfig { ... },
-)]
-pub mint: UncheckedAccount,
+#[derive(Accounts)]
+#[instruction(args: CreateMint2022WithTransferFeeArgs)]
+pub struct CreateMint2022WithTransferFee {
+    #[account(mut)]
+    pub payer: Signer,
+    #[account(mut)]
+    pub mint: UncheckedAccount,
+    pub mint_authority: Account<MintAuthority>,
+    pub token_program: Program<Token2022>,
+    pub system_program: Program<System>,
+}
+
+pub fn create_mint2022_with_transfer_fee(
+    ctx: Context<CreateMint2022WithTransferFee>,
+    args: CreateMint2022WithTransferFeeArgs,
+) -> Result {
+    // ...
+    system_program::create_account_signed(...)?;
+
+    naclac_lang::prelude::initialize_transfer_fee_config(
+        ctx.accounts.token_program.to_cpi_handle(),
+        ctx.accounts.mint.to_cpi_handle_mut(),
+        Some(&mint_authority_address),
+        Some(&mint_authority_address),
+        args.transfer_fee_basis_points,
+        args.maximum_fee,
+    )?;
+
+    naclac_lang::prelude::initialize_mint(
+        ctx.accounts.token_program.to_cpi_handle(),
+        ctx.accounts.mint.to_cpi_handle_mut(),
+        args.decimals,
+        &mint_authority_address,
+        None,
+    )?;
+
+    Ok(())
+}
 ```
 
 ## Interface accounts for multi-program tokens
 
-When an instruction should accept both Token and Token-2022, use `InterfaceAccount<TokenAccount>` or `InterfaceAccount<Mint>`:
+When an instruction should accept both Token and Token-2022, use `InterfaceAccount<TokenAccount>` or `InterfaceAccount<Mint>` alongside `Interface<TokenInterface>`:
 
-```rust examples/token-vault/programs/token_vault/src/instructions/deposit.rs
-pub struct Deposit {
-    pub mint: InterfaceAccount<Mint>,
+```rust examples/launchpad/launchpad/programs/amm/src/instructions/add_liquidity.rs
+#[derive(Accounts)]
+pub struct AddLiquidity {
     #[account(mut)]
-    pub vault_token_account: Account<TokenAccount>,
-    pub token_program: Interface<TokenInterface>,
+    pub user: Signer,
+    #[account(mint::token_program = token_program_a)]
+    pub token_a_mint: InterfaceAccount<Mint>,
+    #[account(mint::token_program = token_program_b)]
+    pub token_b_mint: InterfaceAccount<Mint>,
+    #[account(
+        mut,
+        token::mint = token_a_mint,
+        token::authority = pool_state,
+    )]
+    pub vault_a: InterfaceAccount<TokenAccount>,
+    #[account(
+        mut,
+        token::mint = token_b_mint,
+        token::authority = pool_state,
+    )]
+    pub vault_b: InterfaceAccount<TokenAccount>,
+    pub token_program_a: Interface<TokenInterface>,
+    #[account(dup)]
+    pub token_program_b: Interface<TokenInterface>,
 }
 ```
 
@@ -159,4 +221,4 @@ pub struct Deposit {
 
 - Learn how to build [Metaplex Core NFTs](/guides/metadata)
 - See the full token test suite in [tests/token](https://github.com/naclacframework/naclac-fw/tree/pending/tests/token)
-- Explore the [token-vault example](https://github.com/naclacframework/naclac-fw/tree/pending/examples/token-vault)
+- Explore the [escrow example](https://github.com/naclacframework/naclac-fw/tree/pending/examples/escrow) or the [AMM example](https://github.com/naclacframework/naclac-fw/tree/pending/examples/launchpad/launchpad)

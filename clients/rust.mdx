@@ -26,13 +26,12 @@ Create a provider from a cluster name or custom RPC URL:
 
 ```rust
 use naclac_client::*;
-use solana_keypair::Keypair;
 
 let payer = load_node_wallet()?;
 let provider = NaclacProvider::new("litesvm", payer)?;
 ```
 
-Supported cluster strings are `"devnet"`, `"mainnet"`, `"localnet"`, `"litesvm"`, and any `http(s)://` URL. When `"litesvm"` is used, the provider spins up an in-memory LiteSVM. When an RPC URL is used, the `rpc` feature must be enabled.
+Supported cluster strings are `"devnet"`, `"mainnet"`, `"testnet"`, `"localnet"`, `"litesvm"`, and any `http(s)://` URL. When `"litesvm"` is used, the provider spins up an in-memory LiteSVM. When an RPC URL is used, the `rpc` feature must be enabled.
 
 You can also inject a custom backend by implementing the `Backend` trait and calling `NaclacProvider::with_backend`.
 
@@ -41,7 +40,7 @@ You can also inject a custom backend by implementing the `Backend` trait and cal
 `InstructionBuilder` is a fluent API for constructing and sending transactions:
 
 ```rust
-use naclac_client::{AccountMeta, InstructionBuilder};
+use naclac_client::{AccountMeta, InstructionBuilder, SYSTEM_PROGRAM_ID};
 
 let mut data = vec![2, 0, 0, 0]; // SystemInstruction::Transfer discriminant
 data.extend_from_slice(&1_000u64.to_le_bytes());
@@ -65,8 +64,8 @@ let meta = InstructionBuilder::new(&provider, SYSTEM_PROGRAM_ID, data)
 | `.remaining_accounts(vec![meta])` | Append extra accounts not in the IDL |
 | `.signer(keypair)` | Add an extra signer |
 | `.v1()` / `.v0()` / `.legacy()` | Set transaction version |
-| `.compute_unit_limit(u32)` | Set CU limit |
-| `.loaded_accounts_data_size_limit(u32)` | Set loaded accounts data size limit |
+| `.compute_unit_limit(u32)` | Set compute-unit limit |
+| `.loaded_accounts_data_size_limit(u32)` | Set loaded-accounts data size limit |
 | `.priority_fee(u64)` | Set priority fee in lamports |
 | `.pre_instruction(ix)` / `.post_instruction(ix)` | Add surrounding instructions |
 | `.log()` | Print program logs and CU consumed after execution |
@@ -84,8 +83,8 @@ use naclac_client::AccountFetcher;
 
 let fetcher = AccountFetcher::new(&provider);
 let counter: Counter = fetcher.fetch(&counter_pda)?;
-let accounts: Vec<Option<Counter>> = fetcher.fetch_multiple(&addresses)?;
-let all: Vec<(Address, Counter)> = fetcher.fetch_all(&program_id)?;
+let accounts = fetcher.fetch_multiple::<Counter>(&addresses)?;
+let all = fetcher.fetch_all::<Counter>(&program_id)?;
 ```
 
 The crate also provides checked decoders for foreign types such as SPL `TokenAccount` and `Mint` through `decode_pod_unchecked`.
@@ -153,7 +152,7 @@ When you run `naclac generate` (or `naclac build`), a Rust client crate is writt
 
 ```toml
 [dev-dependencies]
-counter-client = { version = "0.1.0", path = "../../artifacts/clients/rust/counter" }
+escrow-client = { version = "0.1.0", path = "../../artifacts/clients/rust/escrow" }
 ```
 
 Then use its generated instruction builders, account fetchers, PDA helpers, and event types:
@@ -175,7 +174,7 @@ let (pda, _bump) = get_counter_account_pda(&program_id);
 build_initialize(&provider, program_id, InitializeAccounts {
     payer: provider.payer.address(),
     counter_account: pda,
-    system_program: Address::default(),
+    system_program: naclac_client::SYSTEM_PROGRAM_ID,
 })
 .log()
 .send_and_confirm()?;

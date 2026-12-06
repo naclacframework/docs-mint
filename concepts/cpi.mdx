@@ -28,6 +28,8 @@ The client generator emits a CPI trait for every instruction in the target progr
 [features]
 default = ["pinocchio", "bytemuck"]
 cpi = ["dep:naclac-lang"]
+pinocchio = ["naclac-lang?/pinocchio"]
+bytemuck = ["naclac-lang?/bytemuck"]
 ```
 
 The generated trait provides three methods per instruction:
@@ -71,12 +73,30 @@ The accounts struct for a signed CPI often includes the PDA itself so the handle
 
 Naclac wraps the System Program's `Transfer` and `CreateAccount` instructions with borrow-checked helpers that work on both backends.
 
-```rust core/src/system_program.rs
-// Transfer lamports between two mutable accounts
-transfer(from_handle, to_handle, lamports)?;
+```rust tests/cpi/variants/caller/src/instructions/call_system_transfer.rs
+pub fn call_system_transfer(ctx: Context<CallSystemTransfer>, amount: u64) -> Result {
+    ctx.accounts.system_program.transfer(
+        SystemTransferAccounts {
+            from: &mut ctx.accounts.payer,
+            to: &mut ctx.accounts.caller_authority,
+        },
+        amount,
+    )?;
+    Ok(())
+}
+```
 
-// Create an account, prefund-aware (falls back to CreateAccountAllowPrefund when the account already holds lamports)
-create_account(from_handle, to_handle, system_program_handle, lamports, space, owner)?;
+```rust core/src/system_program.rs
+pub fn create_account<'a, A, B>(
+    &self,
+    accounts: CreateAccountAccounts<'a, A, B>,
+    lamports: u64,
+    space: u64,
+    owner: &crate::prelude::Address,
+) -> crate::prelude::Result<()>
+where
+    A: ToCpiHandleMut<'a>,
+    B: ToCpiHandleMut<'a>,
 ```
 
 These helpers are what `#[account(init, ...)]` invokes under the hood. You can also call them directly in custom handlers when you need fine-grained control over account creation.
@@ -100,19 +120,77 @@ The CPI module exposes backend-specific helpers through the same prelude.
 
 ### Solana backend
 
-- `invoke` / `invoke_signed`: checked CPI via `solana_cpi`
+- `invoke` / `invoke_signed`: checked CPI via `sdk::invoke_signed`
 - `invoke_signed_paired`: fixed-size, no-allocation checked CPI for up to 8 accounts
 - `invoke_signed_paired_slice`: runtime-sized variant of the above
 
 ### Pinocchio backend
 
-- `invoke_signed_pinocchio`: checked CPI via `pinocchio::cpi`
+- `invoke_pinocchio` / `invoke_signed_pinocchio_handles`: checked CPI via `pinocchio::cpi`
 - `invoke_signed_pinocchio_paired`: paired-account checked CPI
 - `invoke_signed_pinocchio_paired_array`: compile-time fixed count, loop-unrolled
 - `invoke_signed_pinocchio_paired_array_builtin`: same for built-in programs like System
 
 All `_unchecked` variants skip the borrow check for callers that have already established borrow safety.
 
+## Generated CPI clients in practice
+
+The `examples/launchpad/launchpad` demonstrates a real cross-program invocation: `token_creator` calls `amm` to initialize a liquidity pool as part of a single `launch_token` transaction. The `amm` program publishes a generated Rust client (`amm-client`) with the `cpi` feature, and `token_creator` depends on it to build type-safe CPI calls.
+
+```toml
+[dependencies]
+naclac-lang = { version = "0.1.0", features = ["token"] }
+amm-client = { version = "0.1.0", path = "../../artifacts/clients/rust/amm", default-features = false, features = ["cpi", "pinocchio"] }
+```
+
+Inside `token_creator`, the handler imports the generated trait and calls the `initialize` CPI method on the AMM program handle:
+
+```rust examples/launchpad/launchpad/programs/token_creator/src/instructions/launch_token.rs
+use amm_client::{Amm, InitializeCpi, InitializeCpiAccounts};
+
+ctx.accounts.amm_program.initialize(
+    InitializeCpiAccounts {
+        payer: ctx.accounts.payer.to_cpi_handle_mut(),
+        token_a_mint: side_a.0,
+        token_b_mint: side_b.0,
+        pool_state: ctx.accounts.pool_state.to_cpi_handle_mut(),
+        lp_mint: ctx.accounts.pool_lp_mint.to_cpi_handle_mut(),
+        vault_a: ctx.accounts.pool_vault_a.to_cpi_handle_mut(),
+        vault_b: ctx.accounts.pool_vault_b.to_cpi_handle_mut(),
+        depositor_token_a: side_a.1,
+        depositor_token_b: side_b.1,
+        depositor_lp: ctx.accounts.payer_lp.to_cpi_handle_mut(),
+        token_program_a: side_a.2,
+        token_program_b: side_b.2,
+        lp_token_program: ctx.accounts.token_program.to_cpi_handle(),
+        associated_token_program: ctx.accounts.associated_token_program.to_cpi_handle(),
+        system_program: ctx.accounts.system_program.to_cpi_handle(),
+    },
+    id,
+    side_a.3,
+    side_b.3,
+)?;
+```
+
+This pattern confirms that the same generated CPI trait works for:
+
+1. **On-chain callers** - a Naclac program uses `amm_client::InitializeCpi` inside its handler.
+2. **Off-chain tests** - the test suite uses the same `amm_client` types to construct transactions.
+3. **PDA signing** - when the callee requires a signed account, use the `*_signed` variant and pass `SignerSeeds`.
+
+<Note>
+  Programs that use token CPI helpers such as `transfer_checked` or `mint_to` must enable the `token` feature on `naclac-lang`:
+
+  ```toml
+  [dependencies]
+  naclac-lang = { version = "0.1.0", features = ["token"] }
+  ```
+
+  This is required for `InterfaceAccount<Mint>`, `InterfaceAccount<TokenAccount>`, and token program helpers like `mint_to` or `transfer_checked` to resolve.
+</Note>
+
 ## Testing CPI end to end
 
 The `tests/cpi` suite contains a caller and callee pair. The caller's `call_authorized_increment` CPI exercises signing with a PDA, while `call_system_transfer` exercises a direct System Program invocation. The generated Rust client is consumed by both the on-chain caller and the off-chain test, confirming that the same CPI trait works in both contexts.
+
+The `call_setup_counter` instruction in `tests/cpi/variants/caller` also demonstrates an unsigned cross-program CPI to `cpi_callee`'s `init_counter`, using the generated `InitCounterCpi` trait exactly as `token_creator` uses `amm_client::InitializeCpi`.

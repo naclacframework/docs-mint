@@ -12,7 +12,7 @@ Running `naclac generate` (or `naclac build`, which calls it automatically) prod
 
 1. **IDL JSON** at `artifacts/idl/<program>.json`
 2. **TypeScript client** at `artifacts/clients/typescript/src/generated/<program>/`
-3. **Rust client crate** at `artifacts/clients/rust/<program>/`
+3. **Rust client crate** at `artifacts/clients/rust/<program>/` (and `artifacts/clients/rust/<program>_borsh/`, `artifacts/clients/rust/<program>_wincode/` when multiple layout variants are present)
 
 ### Generated TypeScript layout
 
@@ -36,13 +36,14 @@ artifacts/clients/typescript/src/generated/<program>/
       <account>.ts
   types/
     index.ts
+    accounts.ts
     constants.ts
     errors.ts
     events.ts
-    typedefs.ts
+    typedefs.ts       # only when the program defines custom types
 ```
 
-`client-kit.ts` exports a class such as `TreasuryClient` that wraps `naclac.Program` for the modern `@solana/kit` stack. `client-legacy.ts` exports the same class name but wraps `naclac.LegacyProgram` for the classic `@solana/web3.js` stack. Both are built from the same IDL, so their types and account layouts are identical.
+`client-kit.ts` exports a class such as `CounterClient` that wraps `Program` for the modern `@solana/kit` stack. `client-legacy.ts` exports the same class name but wraps `LegacyProgram` for the classic `@solana/web3.js` stack. Both are built from the same IDL, so their types and account layouts are identical.
 
 ### Generated Rust layout
 
@@ -84,9 +85,10 @@ Use `naclac generate` to regenerate artifacts without recompiling the on-chain b
 naclac generate
 naclac generate counter
 naclac generate -p counter -p escrow
+naclac generate --program counter --program escrow
 ```
 
-Without arguments, every program listed in Naclac.toml is processed. You can pass a single positional name or repeat `-p` to target specific programs.
+Without arguments, every program listed in Naclac.toml is processed. You can pass a single positional name or repeat `-p` / `--program` to target specific programs.
 
 ### Regenerate only the IDL
 
@@ -116,30 +118,30 @@ Client generation reads the existing `artifacts/idl/<program>.json` and writes t
 ### TypeScript (Kit)
 
 ```typescript
-import { TreasuryClient } from "../artifacts/clients/typescript/src/generated/treasury/client-kit";
+import { CounterClient } from "./artifacts/clients/typescript/src/generated/counter/client-kit";
 import * as naclac from "@naclac-fw/client/kit";
 
 const payer = await naclac.loadNodeWallet();
-const client = new TreasuryClient("devnet", payer);
+const client = new CounterClient("litesvm", payer);
 
-const [treasuryPda] = await client.getTreasuryPda({ admin: payer.address });
-await client.createTreasury({ threshold: 2 })
-  .accounts({ admin: payer.address, treasury: treasuryPda })
+const [counterPda] = await client.getCounterAccountPda({});
+await client.initialize({})
+  .accounts({ payer: payer.address, counterAccount: counterPda })
   .rpc();
 ```
 
 ### TypeScript (Legacy)
 
 ```typescript
-import { TreasuryClient } from "../artifacts/clients/typescript/src/generated/treasury/client-legacy";
+import { CounterClient } from "./artifacts/clients/typescript/src/generated/counter/client-legacy";
 import * as naclac from "@naclac-fw/client/legacy";
 
 const payer = await naclac.loadNodeWallet();
-const client = new TreasuryClient("devnet", payer);
+const client = new CounterClient("litesvm", payer);
 
-const [treasuryPda] = await client.getTreasuryPda({ admin: payer.publicKey });
-await client.createTreasury({ threshold: 2 })
-  .accounts({ admin: payer.publicKey, treasury: treasuryPda })
+const [counterPda] = await client.getCounterAccountPda({});
+await client.initialize({})
+  .accounts({ payer: payer.publicKey, counterAccount: counterPda })
   .rpc();
 ```
 
@@ -150,12 +152,13 @@ use counter_client::{
     get_counter_account_pda,
     instructions::{build_initialize, InitializeAccounts},
     state::{fetch_counter, Counter},
+    types::PROGRAM_ID,
 };
 use naclac_client::*;
 
 let payer = load_node_wallet()?;
 let provider = NaclacProvider::new("litesvm", payer)?;
-let program_id = counter_client::types::PROGRAM_ID;
+let program_id = PROGRAM_ID;
 let (pda, _bump) = get_counter_account_pda(&program_id);
 
 build_initialize(&provider, program_id, InitializeAccounts {
@@ -163,6 +166,7 @@ build_initialize(&provider, program_id, InitializeAccounts {
     counter_account: pda,
     system_program: Address::default(),
 })
+.log()
 .send_and_confirm()?;
 
 let state: Counter = fetch_counter(&provider, &pda)?;

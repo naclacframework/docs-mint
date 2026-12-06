@@ -1,0 +1,242 @@
+---
+title: "Security checklist"
+description: "How Naclac prevents common Solana program exploits and where you still need to verify things by hand."
+sidebarTitle: "Security"
+---
+
+This page maps common Solana program exploits to the Naclac checks that prevent them. Where a check is automatic, the section names the source file or macro phase that implements it. Where you must still verify something yourself, the section says so explicitly.
+
+## Missing signer check
+
+An instruction treats an account as a signer but does not verify `is_signer` on the transaction. This lets an attacker impersonate an authority or skip authorization entirely.
+
+**Naclac defense:** The `#[derive(Accounts)]` macro emits a `ConstraintSigner` check for every field marked with `#[account(signer)]` or typed as `Signer` (`derive/src/accounts/field/checks/header.rs`). Pinocchio enforces signer flags during its declared-account walk before any loader runs.
+
+```rust tests/error-codes/variants/src/instructions/require_signer.rs
+#[derive(Accounts)]
+pub struct RequireSigner {
+    pub authority: Signer,
+}
+```
+
+The generated `load_and_validate` compares `info.is_signer` and returns `NaclacError::ConstraintSigner` when the flag is missing.
+
+**You still need to:** Use `Signer` or `signer` only on fields that genuinely protect an operation. Do not downgrade a `Signer` to an `UncheckedAccount` to work around a client mistake.
+
+## Missing owner check
+
+An instruction loads an account without confirming which program owns it. An attacker can pass an account that another program created and that accidentally matches the discriminator, or a system-owned account with crafted data.
+
+**Naclac defense:** Every program-owned account type (`Account<T>`, `InterfaceAccount<T>`) gets a default owner check against `program_id` when no `owner = ...` is written (`derive/src/accounts/field/checks/address_owner.rs`). The check runs before deserialization:
+
+```rust derive/src/accounts/field/checks/address_owner.rs
+if <#ty as naclac_lang::prelude::NaclacAccount>::PROGRAM_OWNED {
+    let __owner = naclac_lang::prelude::Owner::program_owner(info);
+    if __owner != naclac_lang::prelude::ToAddress::address(program_id) {
+        return Err(naclac_lang::prelude::NaclacError::ConstraintOwner.err(#idx));
+    }
+}
+```
+
+Accounts owned by other programs can be accepted with `owner = SYSTEM_PROGRAM_ID` or `owner = some_field`, but the check is still emitted. Relational `owner = some_field` runs after all accounts are loaded (`derive/src/accounts/field/checks/relational.rs`).
+
+**You still need to:** Use `UncheckedAccount` only when you have read the account data yourself or when the account is validated through CPI to a known program. Do not mix `UncheckedAccount` with `Account<T>` deserialization on the same field.
+
+## Account type confusion (discriminator mismatch)
+
+Two account types owned by the same program carry different discriminators. Passing a `Config` account into a slot typed `Account<Vault>` would deserialize the wrong shape if the discriminator were not checked.
+
+**Naclac defense:** `Account<T>::try_from` and its zero-copy equivalent read the first bytes of the account data and compare them with `T::DISCRIMINATOR`. A mismatch returns `NaclacError::InvalidAccountDiscriminator` (`core/src/wrappers/accounts/account.rs`).
+
+```rust tests/discriminator/variants/src/instructions/read_vault.rs
+#[derive(Accounts)]
+pub struct ReadVault {
+    pub caller: Signer,
+    pub vault: Account<Vault>,
+}
+```
+
+The test suite confirms that a `Config` PDA passed into this slot fails with `NaclacError::InvalidAccountDiscriminator` (`tests/discriminator/variants/tests/discriminator_test.rs`).
+
+**You still need to:** Keep discriminators unique across your program. Naclac derives them automatically from the type name; do not override them to identical values unless you know the two types are never used in the same instruction context.
+
+## PDA bump canonicalization and seed collisions
+
+Using a non-canonical bump for a PDA makes it possible for an attacker to derive the same address from different seeds, or to create the PDA outside your program and pass it in with an unexpected bump.
+
+**Naclac defense:** A bare `bump` on a PDA field triggers `verify_canonical_address`, which hashes every bump from `255` downward until the address matches the one on the transaction (`derive/src/accounts/field/checks/pda.rs`). For constant seeds the canonical bump is precomputed at compile time via `find_program_address_const`.
+
+```rust tests/accounts-constraints/variants/heap/src/instructions/init_vault.rs
+#[account(
+    init,
+    payer = payer,
+    space = 8 + core::mem::size_of::<Vault>(),
+    seeds = [SEED_VAULT],
+    bump
+)]
+pub vault: Account<Vault>,
+```
+
+`init` requires a bare `bump` on runtime seeds. `bump = <expr>` is rejected at compile time for `init` fields with seeds. For existing accounts, a bare `bump` searches for the canonical one; `bump = <expr>` verifies only the single derivation but does not prove canonicality (`tests/dup-mut/variants/heap/tests/dup_mut_test.rs` exercises this).
+
+**You still need to:** Choose seeds that cannot collide across different account types in your program. Using a typed `seeds = Type::seeds(...)` call guarantees the seeds belong to the account type through the `SeedsFor<T>` trait (`derive/src/accounts/field/checks/pda.rs`).
+
+## Arbitrary CPI program ID
+
+An instruction CPIs into a program whose ID was supplied by the caller. If the ID is not validated, the attacker can substitute a malicious program.
+
+**Naclac defense:** `Program<T>` and `Interface<T>` fields enforce executable and, where applicable, program-ID checks inside their `try_from` impls (`core/src/wrappers/program.rs`). The `executable` constraint on an `UncheckedAccount` checks the flag directly.
+
+```rust tests/accounts-constraints/variants/heap/tests/accounts_constraints_borsh_test.rs
+#[test]
+fn executable_constraint_rejects_non_executable_account() {
+    // passes only when target.executable == true
+}
+```
+
+For CPIs, Naclac's typed helpers (`transfer_checked`, `close_account_signed`, and so on) hard-code the expected program ID and do not accept a caller-supplied one.
+
+**You still need to:** Never use `invoke_unchecked` with a `Program` ID taken from an account field that is not validated as executable. Always prefer typed CPI helpers over raw `invoke_signed`.
+
+## Duplicate mutable accounts
+
+Passing the same account address into two mutable slots creates overlapping mutable borrows, which breaks Rust aliasing rules and can lead to data corruption or inconsistent state.
+
+**Naclac defense:** The `#[derive(Accounts)]` macro generates a `MUT_MASK` bitset that marks every mutable, non-alias slot. During `load_and_validate`, a `DuplicateSlots` bitvec is compared against this mask (`derive/src/accounts/loadable.rs`).
+
+```rust derive/src/accounts/loadable.rs
+if let Some(__dups) = __duplicates {
+    __dups.check(&Self::MUT_MASK, &Self::UNIQUE_MASK)?;
+}
+```
+
+If a duplicate address appears in two mutable slots, the instruction fails with `NaclacError::ConstraintDuplicateMutableAccount` (`tests/dup-mut/variants/heap/tests/dup_mut_test.rs`).
+
+The same check covers trailing `remaining_accounts` that collide with declared mutable slots. An optional `unsafe(alias)` annotation opts a pair of mutable slots out of the check when you genuinely intend to alias (`tests/dup-mut/variants/heap/src/instructions/touch_pair_with_alias.rs`).
+
+**You still need to:** Mark `unsafe(alias)` only when you understand why both fields write disjoint regions or when one field is read-only relative to the other. Never use `alias` to silence the check on a state-mutating instruction.
+
+## Reinitialization
+
+An account that was already initialized is passed to an `init` or `init_if_needed` field and overwritten, destroying previous state or enabling replay attacks.
+
+**Naclac defense:** `init` checks that the target account is empty (zero lamports and zero data) or already owned by the program with zeroed data. `init_if_needed` accepts only accounts already owned by the current program (`tests/accounts-constraints/variants/heap/tests/accounts_constraints_borsh_test.rs`).
+
+```rust tests/accounts-constraints/variants/heap/src/instructions/init_if_needed_keyed.rs
+#[account(init_if_needed, payer = payer, signer)]
+pub ledger: Account<Ledger>,
+```
+
+A second call to `init_if_needed` on an existing account skips the creation CPI and loads the account normally. The handler is responsible for not overwriting data.
+
+**You still need to:** In the handler, guard initialization logic with a sentinel value or a state check so that a second call does not reset balances, authorities, or counters.
+
+## Closing accounts improperly
+
+Closing an account without zeroing its data or without transferring lamports to a valid destination leaves a resurrection vulnerability: a later instruction can reinitialize the account with stale data.
+
+**Naclac defense:** The `close = destination` constraint drains the account's lamports to `destination`, zeroes the data (discriminator included), and reassigns the account to the System Program (`derive/src/accounts/field/close_account.rs`). A self-close (`close` where the destination is the same account) is rejected at compile time when possible, and at runtime with `NaclacError::ConstraintClose` otherwise.
+
+```rust tests/accounts-constraints/variants/heap/src/instructions/close_vault.rs
+#[account(mut, close = payer)]
+pub vault: Account<Vault>,
+```
+
+The closed account can no longer be loaded as `Account<Vault>` in the same transaction because the owner check fails first (`tests/accounts-constraints/variants/heap/tests/accounts_constraints_borsh_test.rs`).
+
+**You still need to:** Ensure the destination is an account the user controls, not a PDA that could be re-derived and re-initialized in a later instruction. Do not close an account that still holds token balances or delegated authorities without settling them first.
+
+## Integer overflow
+
+Unchecked arithmetic wraps on overflow in release builds, leading to incorrect balances, inverted comparisons, or drained accounts.
+
+**Naclac defense:** The `#[system]` macro rewrites `+`, `-`, `*`, `/`, `%` and their assignment forms into `checked_add`, `checked_sub`, `checked_mul`, `checked_div`, and `checked_rem` (`derive/src/system/math_rewrite.rs`).
+
+```rust derive/src/system/math_rewrite.rs
+BinOp::Add(_) => Some(syn::parse_quote_spanned! { span =>
+    (#left)
+        .checked_add(#unwrapped_right)
+        .ok_or(#error_expr)?
+})
+```
+
+The default error is `NaclacError::ArithmeticOverflow`. You can override it per function with `#[system(error = "MyError")]` or per expression with `with_error!("MyError", expr)`.
+
+Power-of-two multiply and divide are optimized into bit shifts to save compute units. `#[system(rounding = "up")]` enforces ceiling division via `(a + b - 1) / b` implemented entirely through checked ops.
+
+**You still need to:** Mark functions that must not be rewritten with `#[system(no_rewrite)]` only when you have hand-written checked math. Never rely on raw `+` or `*` in a handler body. Review any math that crosses type boundaries (for example, `u64` multiplied by a `u32` decimal).
+
+## Unchecked remaining accounts
+
+An instruction iterates over `remaining_accounts` without verifying each one, which lets an attacker inject unexpected accounts into a CPI or modify state through a trojan account.
+
+**Naclac defense:** Naclac distinguishes between declared accounts (loaded through `Accounts`) and trailing accounts (`remaining_accounts`). The macro-generated `load_and_validate` returns `remaining_accounts` as an explicit slice. Any CPI helper that consumes extra accounts checks the count against a fixed bound (`core/src/prelude.rs`):
+
+```rust core/src/prelude.rs
+pub const fn cpi_account_count_fits(fixed: usize, extra: usize, max: usize) -> bool {
+    match fixed.checked_add(extra) {
+        Some(total) => total <= max,
+        None => false,
+    }
+}
+```
+
+Pinocchio's `MAX_CPI_ACCOUNTS` constant (32) is enforced at compile time through the size of stack-allocated arrays.
+
+**You still need to:** When you manually loop over `remaining_accounts`, validate the owner, address, or discriminator of each account before using it. Do not forward unknown accounts into CPI calls without inspecting them.
+
+## Stack-frame overflow
+
+Large `Accounts` structs or individual account fields can exceed the SBF 4 KB stack limit, leading to runtime crashes that are hard to reproduce in tests.
+
+**Naclac defense:** The derive macro emits compile-time `const` assertions for heap layouts (`derive/src/accounts/stack_guard.rs`):
+
+- Each data-carrying field must be `<= 300` bytes, or you must box it as `Box<Account<T>>`.
+- The aggregate size of all data-carrying fields in the `Accounts` struct must be `<= 1700` bytes.
+
+```rust derive/src/accounts/stack_guard.rs
+const _: () = assert!(
+    !<#ty as naclac_lang::prelude::NaclacAccount>::CARRIES_DATA
+        || core::mem::size_of::<#ty>() <= 300,
+    "Naclac Error: field ... wrap it as Box<...>"
+);
+```
+
+Zero-copy layouts skip these assertions because their accounts do not heap-allocate.
+
+**You still need to:** Monitor overall function stack usage. The `naclac build` output warns when a compile hits a stack-frame overflow (`tests/stack-safety/compile-fail/tests/fail/01_per_field_oversized.rs` and `02_aggregate_oversized.rs`).
+
+## Additional protections
+
+### Float ban
+
+Floating-point arithmetic is non-deterministic on Solana validators. The `#[system]` macro scans every function for `f32` and `f64` types and literals, producing a compile error when found (`derive/src/system/float_ban.rs`).
+
+### Literal overflow and divide-by-zero detection
+
+Before math rewriting, `#[system]` evaluates constant expressions at compile time. A literal division by zero or an overflowing constant expression is rejected immediately (`derive/src/system/literal_check.rs`).
+
+### Custom error codes stay in their own codespace
+
+`#[error_code]` offsets discriminants by `6000`, and `NaclacError` framework errors start at `10000`. The ranges do not overlap, so a client can distinguish a custom business-rule violation from a framework constraint failure (`tests/error-codes/variants/tests/error_codes_test.rs`).
+
+## Publishing security metadata
+
+After you audit your program, publish its security contacts and policy on chain so explorers and users can find them:
+
+```bash
+naclac security upload my_program
+```
+
+This command validates `programs/my_program/security.json` against Solana Explorer's required fields and uploads it through the Program Metadata Program. See [Publishing security metadata](/guides/on-chain-metadata) for the full format.
+
+## What Naclac does not do
+
+Naclac is a framework, not a replacement for an audit. It does not automatically:
+
+- Verify that your token transfer amounts match business logic
+- Check that an escrow releases funds at the right time
+- Prove that a PDA seed scheme is free of collision across different instructions
+- Guarantee that optional-account sentinels are never misused in cross-instruction sequences
+
+Write explicit `require!` guards and property tests (`#[system(invariant = "...")]`) for behavior that the framework cannot derive from types alone.

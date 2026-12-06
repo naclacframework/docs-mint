@@ -1,0 +1,231 @@
+---
+title: "Instructions"
+description: "How Naclac instruction handlers, arguments, discriminators, dispatch, and return data work."
+sidebarTitle: "Instructions"
+---
+
+A Naclac instruction is a public function inside a `#[program]` module. It defines the transaction interface your program exposes on-chain. Every instruction receives a `Context<T>` of validated accounts, plus any additional arguments deserialized from the instruction data.
+
+If you have not read it yet, start with [Programs](/concepts/programs) for the overall structure of a `#[program]` module, then return here for the details of individual instructions.
+
+## Handler signatures
+
+Every handler takes `Context<T>` as its first parameter, where `T` is a `#[derive(Accounts)]` struct. After the context, you list any instruction arguments you need. The return type is `Result` or `Result<T>`.
+
+```rust tests/accounts-constraints/variants/heap/src/lib.rs
+pub fn init_note(ctx: Context<InitNote>, name: String) -> Result {
+    init_note::init_note(ctx, name)
+}
+
+pub fn check_external_pda(ctx: Context<CheckExternalPda>, bump: u8) -> Result {
+    check_external_pda::check_external_pda(ctx, bump)
+}
+```
+
+Arguments are always simple names: patterns like `_` or tuple destructuring are rejected at compile time. `Context` must come first, and you can declare only one context parameter.
+
+Handlers that return a value declare `-> Result<T>`. A bare `Result` or `Result<()>` means no return data.
+
+```rust examples/launchpad/launchpad/programs/amm/src/lib.rs
+pub fn swap(ctx: Context<Swap>, amount_in: u64, minimum_amount_out: u64) -> Result {
+    swap::swap(ctx, amount_in, minimum_amount_out)
+}
+```
+
+## Instruction arguments
+
+Arguments are deserialized from `instruction_data`, starting immediately after the instruction discriminator. Naclac supports three serialization layouts: zero-copy via `bytemuck`, Borsh, and Wincode. The generated deserialization code is gated by `#[cfg(feature = "...")]`, so only the layout your crate activates is compiled.
+
+### Fixed-size arguments
+
+For fixed-size types (`u64`, `u128`, `Bool`, `Address`, and so on), the zero-copy layout reads the value directly from the instruction data slice via `NaclacArgs`, which delegates to `NaclacPod` for plain fixed-size types. There is no allocation or parsing loop.
+
+```rust tests/representation-routing/variants/zc/src/lib.rs
+pub fn do_thing(ctx: Context<DoThing>, tag: u8, #[allow_heap] payload: Vec<u8>) -> Result {
+    ctx.accounts.thing.value = tag as u64;
+    let _ = payload;
+    Ok(())
+}
+```
+
+### Dynamic arguments
+
+Variable-length arguments like `Vec<u8>` and `String` are length-prefixed with a little-endian `u32`. The macro reads the prefix, validates the bounds, and advances an offset through the buffer.
+
+In the zero-copy layout you can also use `ZcVec<T>` and `ZcString`, which are views into the instruction data rather than owned copies. The framework emits a warning when you use heap `Vec<T>` or `String` in a zero-copy program, because the view types avoid allocation. Silence the warning on a specific argument by writing `#[allow_heap]` before it, or before the field in an `#[instruction_args]` struct.
+
+```rust tests/representation-routing/variants/zc/src/lib.rs
+pub fn do_thing(ctx: Context<DoThing>, tag: u8, #[allow_heap] payload: Vec<u8>) -> Result {
+    ctx.accounts.thing.value = tag as u64;
+    let _ = payload;
+    Ok(())
+}
+```
+
+### Tail slice argument
+
+If an argument is typed `&[u8]`, the framework does not deserialize it. Instead, it passes a reference to the remaining instruction data bytes after the discriminator. This is useful when you want to forward raw bytes or parse them yourself.
+
+### Grouping arguments with `#[instruction_args]`
+
+For complex argument sets, group them in a struct annotated with `#[instruction_args]`. The macro generates the layout-specific deserialization automatically.
+
+For a fixed-field struct, `#[instruction_args]` generates a `repr(C, packed)` `Pod` in the zero-copy layout, plus `BorshSerialize`/`BorshDeserialize` or `SchemaWrite`/`SchemaRead` behind `cfg_attr` for Borsh and Wincode.
+
+For a struct with a dynamic field (for example, `ZcVec<u8>` or `String`), the zero-copy layout generates a `NaclacArgs` implementation that reads each field sequentially, matching the wire format the client generator produces.
+
+```rust tests/representation-routing/variants/zc/src/lib.rs
+#[instruction_args]
+pub struct DynamicArgs {
+    pub tag: u8,
+    pub payload: ZcVec<u8>,
+}
+```
+
+## Accessing arguments inside account validation
+
+Use `#[instruction(...)]` on the accounts struct to read instruction arguments during `load_and_validate`. This is essential when a seed, constraint, or init expression depends on a value passed in the instruction data.
+
+```rust examples/escrow/programs/escrow/src/instructions/make.rs
+#[derive(Accounts)]
+#[instruction(id: u64)]
+pub struct Make {
+    #[account(mut)]
+    pub maker: Signer,
+
+    #[account(
+        init,
+        payer = maker,
+        seeds = EscrowState::seeds(maker.address(), id),
+        bump
+    )]
+    pub escrow_state: Account<EscrowState>,
+    // ...
+}
+```
+
+The types and names in `#[instruction(...)]` must match the handler signature. When the handler takes a grouped `#[instruction_args]` struct, you can either declare `#[instruction(args: ArgsStruct)]` to bind the whole struct inside the accounts struct, or list each field with its type individually.
+
+```rust examples/launchpad/launchpad/programs/token_creator/src/instructions/launch_token.rs
+#[derive(Accounts)]
+#[instruction(args: LaunchTokenArgs)]
+pub struct LaunchToken {
+    #[account(
+        init,
+        payer = payer,
+        seeds = LaunchRecord::seeds(payer.address(), args.id),
+        bump
+    )]
+    pub launch_record: Account<LaunchRecord>,
+    // ...
+}
+```
+
+## Discriminators
+
+Every instruction is identified by a discriminator that prefixes the instruction data. The default discriminator is the first 8 bytes of `sha256("global:<handler_name>")`. You can override it per handler with `#[discriminator = N]` for a single byte or `#[discriminator = [a, b, ...]]` for a multi-byte array.
+
+```rust tests/custom-discriminators/variants/src/lib.rs
+#[program]
+pub mod custom_disc {
+    #[discriminator = 1]
+    pub fn init_item(ctx: Context<InitItem>) -> Result {
+        init_item::init_item(ctx)
+    }
+
+    #[discriminator = 2]
+    pub fn init_marker(ctx: Context<InitMarker>) -> Result {
+        init_marker::init_marker(ctx)
+    }
+
+    #[discriminator = 3]
+    pub fn touch_item(ctx: Context<TouchItem>) -> Result {
+        touch_item::touch_item(ctx)
+    }
+}
+```
+
+All handlers in one `#[program]` module must share the same discriminator width. If any handler overrides its discriminator, every other handler in the same module must also declare one, because the un-overridden default is 8 bytes and mixed widths are rejected at compile time.
+
+The framework validates:
+
+- No duplicate discriminators exist within the instruction category.
+- Multi-byte instruction discriminators are never all-zero (a single-byte zero is allowed for instructions, but not for accounts).
+- Overrides are 1 to 8 bytes of integer literals only; const expressions are rejected.
+
+## Dispatch
+
+The `#[program]` macro generates a `match` expression that routes each incoming transaction to the correct handler. It produces two entrypoint paths:
+
+- **Solana runtime**: `process_instruction` receives `AccountInfo` slices and invokes `process_instruction_inner`, which matches the discriminator and dispatches.
+- **Pinocchio runtime**: a raw `entrypoint` function reads the runtime pointers directly, builds the instruction data slice, and dispatches through the same match arms.
+
+If the instruction data is shorter than the discriminator width, the entrypoint returns `InvalidInstructionData` immediately. If the discriminator does not match any handler arm, it returns the same error. There is no fallback handler: every transaction must match a declared instruction.
+
+Each match arm calls a generated `__dispatch_<handler>` function that:
+
+1. Deserializes instruction arguments from `instruction_data`.
+2. Calls `load_and_validate` on the accounts struct.
+3. Builds the `Context<T>`.
+4. Invokes the user handler.
+5. Stores any return data.
+6. Runs `teardown` on success.
+
+The dispatch path is fully resolved at compile time: no virtual dispatch, no runtime string matching, and no heap allocation in the router itself.
+
+## Return data
+
+When a handler declares `-> Result<T>`, the framework serializes the `Ok` value and sets it as the instruction's return data automatically. You never call `set_return_data` yourself.
+
+The serialization depends on the active layout:
+
+- `bytemuck`: reinterprets the `Pod` value as bytes.
+- `borsh`: uses `BorshSerialize`.
+- `wincode`: uses `SchemaWrite`.
+
+If `T` is `Option<Inner>`, the macro emits a tagged encoding: one byte `1` followed by the serialized inner value for `Some`, or a single `0` byte for `None`.
+
+```rust examples/Treasury/programs/treasury/src/lib.rs
+pub fn execute(ctx: Context<Execute>) -> Result<u64> {
+    execute::execute(ctx)
+}
+```
+
+Return data is set only when the handler returns `Ok`. If the handler returns `Err`, no return data is written.
+
+## Context fields inside a handler
+
+`Context<T>` exposes the fields you use in every handler. Access the validated accounts through `ctx.accounts`.
+
+```rust programs/counter/src/instructions/initialize.rs
+pub fn initialize(ctx: Context<Initialize>) -> Result {
+    let counter = &mut ctx.accounts.counter_account;
+    counter.authority = ctx.accounts.payer.address();
+    counter.count = 0;
+    Ok(())
+}
+```
+
+For the full list of context fields, see [Programs](/concepts/programs).
+
+## Remaining accounts
+
+If an instruction needs accounts that are not declared in its `#[derive(Accounts)]` struct, they are available through `ctx.remaining_accounts`. This is useful for CPI forwarding, token route swaps, and variable-arity account lists.
+
+## Optional accounts
+
+Naclac supports optional accounts via `Option<Account<T>>` or `Option<UncheckedAccount>` in the accounts struct. The caller either provides a real account or passes the program's own address as a sentinel to indicate absence. The handler checks `ctx.accounts.field.as_mut()` to handle both cases. See [Optional Accounts](/concepts/optional-accounts) for the full pattern.
+
+## Realloc and instruction arguments
+
+When you resize an account with `realloc`, the instruction data may carry the new space value as an argument. The framework deserializes the argument first, then passes it to the account validation logic, which issues the realloc CPI before the handler runs.
+
+```rust tests/realloc/variants/src/lib.rs
+pub fn resize_growable(ctx: Context<ResizeGrowable>, new_space: u64) -> Result {
+    resize_growable::resize_growable(ctx, new_space)
+}
+```
+
+---
+
+Next steps: read about [Accounts](/concepts/accounts) to understand the wrapper types you declare inside `#[derive(Accounts)]` structs, or [PDAs](/concepts/pdas) for how seeds and bumps tie into instruction arguments and account validation.

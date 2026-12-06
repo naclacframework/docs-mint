@@ -14,7 +14,7 @@ On Unix systems, run the install script:
 curl -sL https://raw.githubusercontent.com/naclacframework/naclac-fw/main/.github/scripts/install-nacvm.sh | sh
 ```
 
-The script detects your platform (`x86_64-unknown-linux-gnu` or `aarch64-apple-darwin`), downloads the latest stable release from GitHub, extracts `nacvm` into `~/.nacvm/bin`, and adds it to your shell profile if needed. On Windows, use `install-nacvm.ps1` instead.
+The script detects your platform (`x86_64-unknown-linux-gnu`, `aarch64-apple-darwin`, or `x86_64-apple-darwin`), downloads the latest stable `nacvm` release from GitHub, extracts the binary into `~/.nacvm/bin`, and adds it to your shell profile if needed. On Windows, use `install-nacvm.ps1` instead.
 
 After installation, reload your shell or run:
 
@@ -48,7 +48,7 @@ Install the latest stable release:
 nacvm install latest
 ```
 
-If the version is already present, the command reports it and exits. Pre-release versions are accepted if you specify the exact tag.
+If the version is already installed, the command reports it and exits. Pre-release versions are accepted if you specify the exact tag (with or without a leading `v`).
 
 ### use
 

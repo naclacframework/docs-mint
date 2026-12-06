@@ -1,0 +1,212 @@
+---
+title: "Realloc"
+description: "How to dynamically resize on-chain accounts with the realloc constraint, payer funding, grow-only guards, and layout-specific behavior."
+sidebarTitle: "Realloc"
+---
+
+Naclac lets you change an account's on-chain data length after creation through the `#[account(realloc = <expr>, realloc::payer = <field>)]` constraint. The framework handles rent-exemption math, lamport transfers, and zero-initialization of new bytes automatically.
+
+## Basic syntax
+
+Add `realloc` to a mutable field and name the payer that funds the size change:
+
+```rust tests/realloc/variants/src/instructions/resize_growable.rs
+#[derive(Accounts)]
+#[instruction(new_space: u64)]
+pub struct ResizeGrowable {
+    #[account(mut)]
+    pub payer: Signer,
+
+    #[account(
+        mut,
+        seeds = [SEED_GROWABLE],
+        bump,
+        realloc = new_space as usize,
+        realloc::payer = payer
+    )]
+    pub growable: Account<Growable>,
+
+    pub system_program: Program<System>,
+}
+```
+
+The `realloc` expression can reference instruction arguments via `#[instruction(...)]`, constant values, or any expression that evaluates to `usize`.
+
+## How resizing works
+
+The realloc logic runs during `teardown()`, after your handler returns successfully. It compares the account's current data length to the requested `new_space` and acts in one of three ways:
+
+| Case | Behavior |
+| --- | --- |
+| `new_space > current_len` | Grows the account, tops up payer lamports via a System Program CPI, and zeroes every newly allocated byte |
+| `new_space < current_len` | Shrinks the account and refunds excess lamports directly to the payer |
+| `new_space == current_len` | No-op: no lamport movement and no `.resize()` call |
+
+The underlying primitive is `resize_with_rent` in `naclac-core`, which is what both the constraint codegen and manual calls use.
+
+```rust core/src/realloc.rs
+pub fn resize_with_rent<T, P>(target: &mut T, payer: &mut P, new_space: usize) -> Result<()>
+where
+    T: ToUncheckedAccount + for<'a> ToCpiHandleMut<'a>,
+    P: ToUncheckedAccount + for<'a> ToCpiHandleMut<'a>,
+{
+    // already the requested size: no-op
+    if target_info.try_borrow_data()?.len() == new_space {
+        return Ok(());
+    }
+
+    // compute rent-exempt minimum for new_space
+    let required_lamports = LazyRent::default().minimum_balance(new_space)?;
+
+    if required_lamports > current_lamports {
+        // growing: signed CPI from payer to target
+        let diff = required_lamports.saturating_sub(current_lamports);
+        system_program::transfer(payer.to_cpi_handle_mut(), target.to_cpi_handle_mut(), diff)?;
+    } else if current_lamports > required_lamports {
+        // shrinking: direct lamport write (no CPI needed)
+        let refund = current_lamports.saturating_sub(required_lamports);
+        payer.to_unchecked_account().add_lamports(refund)?;
+        target_info.sub_lamports(refund)?;
+    }
+
+    target_info.resize(new_space)?;
+    Ok(())
+}
+```
+
+## Floor size check
+
+For typed `Account<T>` fields, the requested space must be at least `T::SPACE`. Any value below that fails with `AccountDataTooSmall` before any resize or lamport transfer happens.
+
+```rust derive/src/accounts/field/realloc.rs
+let floor_check = quote! {
+    if new_space < <#inner>::SPACE {
+        return Err(naclac_lang::prelude::NaclacError::AccountDataTooSmall.err(#idx));
+    }
+};
+```
+
+This protects against accidentally shrinking an account below the size its type needs.
+
+```rust tests/realloc/variants/tests/realloc_test.rs
+#[test]
+fn shrinking_below_the_account_type_size_is_rejected() {
+    // requesting space 1 or 8 for a Growable whose T::SPACE is larger
+    // -> custom error ACCOUNT_DATA_TOO_SMALL_AT_FIELD_1
+}
+```
+
+## Growing
+
+When you grow an account, the payer is debited through a System Program CPI because the payer is owned by the System Program. Newly allocated bytes are zeroed on both runtimes.
+
+```rust tests/realloc/variants/tests/realloc_test.rs
+#[test]
+fn growing_resizes_funds_and_zeroes_new_bytes() {
+    // account length goes from init size to 500
+    // payer lamports decrease
+    // bytes beyond old length are all zero
+}
+```
+
+## Shrinking
+
+When you shrink an account, the excess lamports are refunded directly to the payer without a CPI, because the target is owned by the current program.
+
+```rust tests/realloc/variants/tests/realloc_test.rs
+#[test]
+fn shrinking_resizes_and_refunds_excess_rent() {
+    // grow to 1000, then shrink to 50
+    // account length becomes 50
+    // payer receives refunded lamports
+}
+```
+
+## Optional account reallocation
+
+`realloc` works on `Option<Account<T>>` fields. Present optional accounts are resized like required ones; absent optional accounts are skipped entirely.
+
+```rust tests/optional-accounts/variants/full/src/instructions/realloc_optional_thing.rs
+#[derive(Accounts)]
+#[instruction(new_space: u64)]
+pub struct ReallocOptionalThing {
+    #[account(mut)]
+    pub payer: Signer,
+
+    #[account(
+        mut,
+        realloc = new_space as usize,
+        realloc::payer = payer
+    )]
+    pub optional_thing: Option<Account<Thing>>,
+
+    pub system_program: Program<System>,
+}
+```
+
+The generated `teardown` wraps the resize in `if let Some(__target) = self.optional_thing.as_mut() { ... }`.
+
+## Discriminator-driven resizing with `realloc::any_of`
+
+When an `UncheckedAccount` field stores one of several known types, you can resize it to the compiled size of whichever type's discriminator matches the account's raw data.
+
+```rust tests/compile-fail/tests/pass/117_realloc_any_of_entries.rs
+/// SAFETY: `realloc::any_of` reads the raw account, so the field is an `UncheckedAccount`.
+#[account(mut, realloc::any_of = [FooData], realloc::payer = payer)]
+pub account: UncheckedAccount,
+```
+
+`realloc::any_of` reads the account's raw bytes, looks up the matching `DISCRIMINATOR`, and sets the size to `discriminator_len + size_of::<Type>()`. It requires an `UncheckedAccount` field because it inspects raw data before any typed deserialization.
+
+## Grow-only guard
+
+Combine `realloc::any_of` with `realloc::grow_only` to prevent shrinking. This clamps the computed size to never go below the account's current length.
+
+```rust tests/compile-fail/tests/pass/195_realloc_grow_only_with_value.rs
+/// SAFETY: `realloc::any_of` reads the raw account and checks its discriminator.
+#[account(mut, realloc::any_of = [FooData], realloc::payer = payer, realloc::grow_only)]
+pub account: UncheckedAccount,
+```
+
+The grow-only guard exists because `any_of` has no dedicated authority account. An unrestricted shrink would let any caller collect freed rent via `realloc::payer` from an account they do not fully control, the moment any listed type's compiled size decreases.
+
+<Warning>
+  `realloc::grow_only` is rejected when used with a plain `realloc = <expr>`, because an explicit expression already controls direction directly. The parser enforces this at compile time.
+</Warning>
+
+## Manual resizing outside the constraint system
+
+If you need to resize an account from inside the handler rather than through the derive macro, call `resize_with_rent` directly. It is the same function the constraint codegen uses, so the two paths cannot drift apart.
+
+```rust
+use naclac_lang::prelude::resize_with_rent;
+
+resize_with_rent(&mut ctx.accounts.target, &mut ctx.accounts.payer, new_space)?;
+```
+
+## Rent and layout behavior
+
+Naclac uses `LazyRent`, a `OnceCell`-backed wrapper that reads the `Rent` sysvar on first use and caches it. An instruction that creates or resizes several accounts pays for one sysvar read.
+
+```rust core/src/realloc.rs
+pub struct LazyRent {
+    rent: OnceCell<Rent>,
+}
+```
+
+On the Solana runtime, rent exemption is computed as `(ACCOUNT_STORAGE_OVERHEAD + space) * lamports_per_byte`, with the same saturation limits the Pinocchio runtime enforces. On Pinocchio, the sysvar's own `try_minimum_balance` is used directly.
+
+## Validation rules summary
+
+| Rule | Enforcement |
+| --- | --- |
+| `realloc` requires `realloc::payer` | Compile-time parser error if missing |
+| Typed account floor | `new_space` must be at least `T::SPACE` for `Account<T>` |
+| `realloc::any_of` requires `UncheckedAccount` | Compile-time parser error on typed fields |
+| `realloc::grow_only` requires `realloc::any_of` | Compile-time parser error on plain `realloc = <expr>` |
+| Growing zeroes new bytes | Always, on both runtimes |
+| Shrinking refunds to payer | Direct lamport transfer, no CPI |
+
+---
+
+Next steps: read the full constraint reference in [Account constraints](/concepts/account-constraints), or dive deeper into [PDAs](/concepts/pdas) for seed and bump patterns.

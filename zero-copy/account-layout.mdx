@@ -1,0 +1,158 @@
+---
+title: "Zero-copy account layout"
+description: "Understand how Naclac maps account bytes directly into structs with bytemuck, the discriminator and alignment rules, and when to choose zero-copy over borsh or wincode."
+sidebarTitle: "Account layout"
+---
+
+Naclac's zero-copy layout reinterprets account bytes as a `#[repr(C, packed)]` struct with no deserialization step. This eliminates heap allocation and copy cost, and it is the most compute-efficient of the three supported layouts. Learn how the bytes are arranged, how to opt in, and the constraints that keep the cast safe.
+
+## How zero-copy works
+
+When you enable the `bytemuck` layout feature, `Account<T>` validates the account once at load time, then caches a raw pointer directly into the account's data buffer. Every subsequent field access is a single pointer dereference: no size check, no discriminator check, and no bytemuck call on the hot path.
+
+```rust core/src/wrappers/accounts/account.rs
+pub struct Account<T: NaclacZeroCopy> {
+    pub info: UncheckedAccount,
+    header_ptr: *mut T,
+    pub _phantom: PhantomData<T>,
+}
+```
+
+`Deref` and `DerefMut` return `&T` and `&mut T` through that cached pointer. The SBF runtime guarantees account data does not move during an instruction, so the pointer stays valid for the whole call.
+
+## Account byte layout
+
+A zero-copy account's on-chain bytes have two parts:
+
+1. **Discriminator** (1 to 8 bytes): `T::DISCRIMINATOR`, set by `#[account]` or declared explicitly with `discriminator = [...]`.
+2. **Body** (`size_of::<T>()` bytes): the packed struct starting at offset `discriminator.len()`.
+
+The body must have alignment 1, because the discriminator can be any width from 1 to 8 bytes. Only a type valid at every address can be cast from an arbitrary offset.
+
+```rust core/src/wrappers/accounts/mod.rs
+fn assert_layout() {
+    const {
+        assert!(
+            core::mem::align_of::<Self>() == 1,
+            "a zero-copy account must have alignment 1: build it from naclac-pod types and \
+             plain integers in a `#[repr(C, packed)]` struct, which `#[account]` does",
+        );
+    }
+}
+```
+
+At load time, `Account::try_from` checks three things:
+
+- The data is at least `discriminator.len() + size_of::<T>()` long.
+- The leading bytes match the expected discriminator.
+- The body bytes pass `T::check_stored`, which runs `PodValidate` on the raw bytes.
+
+After that, the handler interacts with fields directly.
+
+## Opting in
+
+Zero-copy is the default layout when you create a program with `naclac init`. To select it explicitly, pass `--mode bytemuck`:
+
+```bash
+naclac init my-program --runtime pinocchio --mode bytemuck
+```
+
+In your program's `Cargo.toml`, forward the feature to `naclac-lang`:
+
+```toml Cargo.toml
+[features]
+default = ["bytemuck"]
+bytemuck = ["naclac-lang/bytemuck"]
+
+[dependencies]
+naclac-lang = { version = "0.1.0" }
+```
+
+You can also pair `bytemuck` with the Solana runtime:
+
+```toml Cargo.toml
+[features]
+default = ["solana", "bytemuck"]
+solana = ["naclac-lang/solana"]
+bytemuck = ["naclac-lang/bytemuck"]
+
+[dependencies]
+naclac-lang = { version = "0.1.0", default-features = false }
+```
+
+Exactly one layout must be active. `naclac-core` emits a compile error when zero, two, or all three layout features are enabled.
+
+## Struct constraints
+
+The `#[account]` macro enforces four compile-time rules for zero-copy structs.
+
+### No padding and alignment 1
+
+The macro emits `const` assertions that verify the struct's size equals the sum of its field sizes and its alignment is 1. If the compiler inserts hidden padding, the assertion fails with a message naming the struct.
+
+```rust syn/src/zc_codegen/struct_checks.rs
+const _: () = {
+    assert!(
+        ::core::mem::size_of::<#ident>() == (#size_sum),
+        "defined_type/#[account]: `{ident}` has a different size than its fields add up to; \
+         a zero-copy struct is `#[repr(C, packed)]` and must have no padding"
+    );
+    assert!(
+        ::core::mem::align_of::<#ident>() == 1,
+        "defined_type/#[account]: `{ident}` must have alignment 1"
+    );
+};
+```
+
+### Every field must be Pod
+
+Each field type must implement `ZcField` (naclac-pod's name for `Pod`). If you use a non-Pod type such as `Vec` or `String`, compilation fails with a diagnostic that points to the offending field.
+
+### No heap types
+
+`Vec` and `String` are rejected at compile time for `#[account]` fields because they cannot be safely stored in zero-copy memory. Use `FixedVec<T, N>`, `FixedString<N>`, or a fixed-size array instead.
+
+### No plain bool
+
+A Rust `bool` is only valid as 0 or 1, so a struct cast from arbitrary bytes cannot hold one. Use `Bool` (a one-byte `Pod` wrapper) instead.
+
+## When to use zero-copy
+
+Zero-copy is the right choice when:
+
+- Every account struct has a fixed, known size.
+- You want the lowest possible compute-unit cost.
+- You are running on Pinocchio or Solana (both support it).
+
+Choose [wincode](/concepts/runtimes-and-layouts) when you need dynamic fields such as `Vec` or `String` and still want low overhead. Choose [borsh](/concepts/runtimes-and-layouts) only when you need ecosystem compatibility with other Borsh-based tools and can accept the Solana runtime.
+
+| Program | Runtime | Layout | initialize | increment | decrement |
+| --- | --- | --- | --- | --- | --- |
+| counter | pinocchio | bytemuck | 1446 | 443 | 447 |
+| counter_zc | solana | bytemuck | 2076 | 796 | 793 |
+| counter_wincode_pinocchio | pinocchio | wincode | 1476 | 512 | 514 |
+| counter_borsh | solana | borsh | 2231 | 987 | 984 |
+
+The counter benchmark shows that for a given runtime, `bytemuck` is the cheapest layout, followed by `wincode`, then `borsh`. For a given layout, Pinocchio uses fewer compute units than the Solana runtime.
+
+## Zero-copy events
+
+Events also support zero-copy emission on the Solana backend. The event struct must be `Pod`, and the emitter logs its raw bytes via `sol_log_data` with no heap allocation.
+
+```rust core/src/event/zero_copy.rs
+pub fn emit<T: Pod>(event: &T, discriminator: &[u8]) {
+    let data = bytemuck::bytes_of(event);
+    let logged = super::try_with_concat(&[discriminator, data], |frame| {
+        crate::prelude::sol_log_data(&[frame]);
+    });
+    if logged.is_none() {
+        crate::prelude::sol_log_data(&[discriminator, data]);
+    }
+}
+```
+
+## Next steps
+
+- See the full runtime and layout comparison in [Runtimes and layouts](/concepts/runtimes-and-layouts).
+- Learn about each Pod type you can use in zero-copy structs in [Pod types](/zero-copy/pod-types).
+- Read about fixed-capacity collections in [Dynamic fields](/zero-copy/dynamic-fields).

@@ -41,24 +41,73 @@ counter_borsh (solana, borsh)
 initialize: 2231
 increment: 987
 decrement: 984
+
+counter_wincode (solana, wincode)
+
+initialize: 2121
+increment: 905
+decrement: 902
+
+counter_wincode_pinocchio (pinocchio, wincode)
+
+initialize: 1476
+increment: 512
+decrement: 514
+
+counter_zc (solana, bytemuck)
+
+initialize: 2076
+increment: 796
+decrement: 793
 ```
 
 And in `examples/escrow/cu.md`:
 
 ```markdown examples/escrow/cu.md
-escrow (pinocchio)
+## escrow
+
+Pinocchio runtime, bytemuck layout.
 
 - make: 3688 CU
 - cancel: 3266 CU
 - take: 4730 CU
-- Size: 25,032 bytes (24.45 KB)
+- Size: 25,032 bytes (24.45 KB). File Explorer shows 25 KB.
 
-escrow_borsh (solana, borsh)
+## escrow_zc
+
+Solana runtime, bytemuck layout.
+
+- make: 5264 CU
+- cancel: 5111 CU
+- take: 7493 CU
+- Size: 30,920 bytes (30.20 KB). File Explorer shows 31 KB.
+
+## escrow_borsh
+
+Solana runtime, borsh layout.
 
 - make: 6076 CU
 - cancel: 5877 CU
 - take: 8484 CU
-- Size: 61,176 bytes (59.74 KB)
+- Size: 61,176 bytes (59.74 KB). File Explorer shows 60 KB.
+
+## escrow_wincode
+
+Solana runtime, wincode layout.
+
+- make: 5932 CU
+- cancel: 5712 CU
+- take: 8371 CU
+- Size: 39,568 bytes (38.64 KB). File Explorer shows 39 KB.
+
+## escrow_wincode_pinocchio
+
+Pinocchio runtime, wincode layout.
+
+- make: 4202 CU
+- cancel: 3730 CU
+- take: 5474 CU
+- Size: 34,640 bytes (33.83 KB). File Explorer shows 34 KB.
 ```
 
 ## Expand macros
@@ -69,7 +118,7 @@ escrow_borsh (solana, borsh)
 naclac expand
 naclac expand counter
 naclac expand counter -o programs/counter/expanded.rs
-naclac expand --features "pinocchio wincode"
+naclac expand --features pinocchio --features wincode
 ```
 
 Output is written to `programs/<name>/<name>.rs` by default. You need `cargo-expand` installed (`cargo install cargo-expand`).
@@ -81,9 +130,9 @@ Output is written to `programs/<name>/<name>.rs` by default. You need `cargo-exp
 ```bash
 naclac check
 naclac check counter
-naclac check --tests          # lint test targets too
+naclac check --test           # lint test targets too
 naclac check --deny-warnings  # treat warnings as errors
-naclac check --features "pinocchio"
+naclac check --features pinocchio
 ```
 
 When linting tests, make sure you have already run `naclac build` so the generated client stubs are present.
@@ -102,7 +151,7 @@ debug-mode = ["naclac-lang/debug-mode"]
 Or pass it directly:
 
 ```bash
-naclac build --features "debug-mode"
+naclac build --features debug-mode
 ```
 
 ## Next steps

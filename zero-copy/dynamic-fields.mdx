@@ -1,0 +1,160 @@
+---
+title: "Dynamic fields in zero-copy"
+description: "Use FixedVec, FixedString, ZcVec, and ZcString to store and pass variable-length data in zero-copy programs without heap allocation."
+sidebarTitle: "Dynamic fields"
+---
+
+Zero-copy accounts cannot hold `Vec` or `String` because those types heap-allocate and are not `Pod`. Naclac provides fixed-capacity inline types for persisted storage and zero-copy views for instruction arguments. Each has a compile-time capacity and works without the allocator.
+
+## FixedVec
+
+`FixedVec<T, N>` stores up to `N` elements of type `T` inline, as a two-byte little-endian length followed by `N` slots. The type is `#[repr(C, packed)]`, so its size is `2 + N * size_of::<T>()` and its alignment is 1.
+
+```rust tests/fixed-capacity/variants/zc/src/state.rs
+pub scores: FixedVec<u64, 4>,
+pub members: FixedVec<Address, 3>,
+pub flags: FixedVec<Bool, 8>,
+```
+
+### API
+
+```rust pod/src/fixed_vec.rs
+pub fn new() -> Self;
+pub fn capacity(&self) -> usize;
+pub fn len(&self) -> usize;
+pub fn is_empty(&self) -> bool;
+pub fn is_full(&self) -> bool;
+pub fn get(&self, index: usize) -> Option<T>;
+pub fn first(&self) -> Option<T>;
+pub fn last(&self) -> Option<T>;
+pub fn set(&mut self, index: usize, value: T) -> bool;
+pub fn try_push(&mut self, value: T) -> Result<(), PodError>;
+pub fn try_insert(&mut self, index: usize, value: T) -> Result<(), PodError>;
+pub fn pop(&mut self) -> Option<T>;
+pub fn remove(&mut self, index: usize) -> Option<T>;
+pub fn swap_remove(&mut self, index: usize) -> Option<T>;
+pub fn truncate(&mut self, new_len: usize);
+pub fn clear(&mut self);
+pub fn retain(&mut self, keep: impl FnMut(T) -> bool);
+pub fn try_set_from_slice(&mut self, values: &[T]) -> Result<(), PodError>;
+pub fn try_extend_from_slice(&mut self, values: &[T]) -> Result<(), PodError>;
+pub fn copy_to_slice(&self, out: &mut [T]) -> bool;
+pub fn iter(&self) -> Iter<'_, T, N>;
+```
+
+Operations that shorten the list zero the freed slots, so two lists with the same contents have identical bytes.
+
+```rust tests/fixed-capacity/variants/zc/src/instructions.rs
+pub fn push_score(ctx: Context<Mutate>, value: u64) -> Result {
+    ctx.accounts.profile.scores.try_push(value)?;
+    Ok(())
+}
+
+pub fn pop_score(ctx: Context<Mutate>) -> Result {
+    let popped = ctx.accounts.profile.scores.pop();
+    require!(popped.is_some(), NaclacError::InvalidInstructionData);
+    Ok(())
+}
+
+pub fn set_scores(ctx: Context<Mutate>, values: ZcVec<u64>) -> Result {
+    let scores = &mut ctx.accounts.profile.scores;
+    scores.clear();
+    for value in values.iter() {
+        scores.try_push(value)?;
+    }
+    Ok(())
+}
+```
+
+For `T: Unaligned` (such as `u8`, `i8`, `Bool`, and `Address`), `FixedVec` also derefs to `&[T]` and `&mut [T]`:
+
+```rust
+let slice: &[u8] = &vec; // when T is u8
+vec[0] = 42;
+```
+
+## FixedString
+
+`FixedString<N>` is a `FixedVec<u8, N>` with string operations. Its capacity counts bytes, not characters. Reading the text validates UTF-8 every time; writing methods only store valid UTF-8.
+
+```rust tests/fixed-capacity/variants/zc/src/state.rs
+pub name: FixedString<16>,
+```
+
+```rust pod/src/fixed_string.rs
+pub fn new() -> Self;
+pub fn capacity(&self) -> usize;
+pub fn len(&self) -> usize;
+pub fn as_bytes(&self) -> &[u8];
+pub fn as_str(&self) -> Result<&str, PodError>;
+pub fn try_set(&mut self, value: &str) -> Result<(), PodError>;
+pub fn try_push_str(&mut self, value: &str) -> Result<(), PodError>;
+pub fn truncate(&mut self, new_len: usize);
+pub fn clear(&mut self);
+pub fn eq_str(&self, other: &str) -> bool;
+```
+
+`truncate` rounds down to the nearest character boundary so it never cuts a multibyte UTF-8 sequence.
+
+```rust tests/fixed-capacity/variants/zc/src/instructions.rs
+pub fn set_name(ctx: Context<Mutate>, name: ZcString) -> Result {
+    ctx.accounts.profile.name.try_set(name.as_str())?;
+    Ok(())
+}
+```
+
+## ZcVec
+
+`ZcVec<'a, T>` is a zero-allocation view into instruction data. It stores a raw pointer and length, not the elements themselves, and is only valid for instruction arguments: it is never safe to persist in an account.
+
+```rust tests/enums/variants/zc/src/types.rs
+pub values: ZcVec<u32>,
+```
+
+Element access is always by value through an unaligned read, because instruction data is tightly packed with no alignment padding between arguments.
+
+```rust tests/fixed-capacity/variants/zc/src/instructions.rs
+pub fn set_scores(ctx: Context<Mutate>, values: ZcVec<u64>) -> Result {
+    let scores = &mut ctx.accounts.profile.scores;
+    scores.clear();
+    for value in values.iter() {
+        scores.try_push(value)?;
+    }
+    Ok(())
+}
+```
+
+You can cap the number of elements with a const generic: `ZcVec<u64, 8>` accepts at most eight elements.
+
+## ZcString
+
+`ZcString<'a>` is the instruction-argument counterpart to `FixedString`. It is backed by a `ZcVec<u8>` and validates UTF-8 when constructed.
+
+```rust tests/enums/variants/zc/src/types.rs
+pub note: ZcString,
+```
+
+```rust tests/fixed-capacity/variants/zc/src/instructions.rs
+pub fn set_name(ctx: Context<Mutate>, name: ZcString) -> Result {
+    ctx.accounts.profile.name.try_set(name.as_str())?;
+    Ok(())
+}
+```
+
+## Capacity in the IDL
+
+Fixed-capacity types appear in the generated IDL with a `slots` field that tells the client the inline capacity. This lets off-chain code know the maximum number of elements or bytes without reading the on-chain account.
+
+## Choosing a type
+
+| Use case | Type | Persisted? |
+| --- | --- | --- |
+| Inline list in an account | `FixedVec<T, N>` | Yes |
+| Inline string in an account | `FixedString<N>` | Yes |
+| Instruction argument list | `ZcVec<T, MAX>` | No |
+| Instruction argument string | `ZcString<MAX>` | No |
+
+## Next steps
+
+- See how validation catches malformed lengths and tags in [Safety model](/zero-copy/safety-model).
+- Review the full set of Pod types in [Pod types](/zero-copy/pod-types).

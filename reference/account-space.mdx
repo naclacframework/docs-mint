@@ -1,0 +1,286 @@
+---
+title: "Account space"
+description: "Reference for how much space each Rust type takes under borsh, wincode, and bytemuck layouts, how Naclac computes SPACE automatically, and how rent-exemption is handled."
+sidebarTitle: "Account space"
+---
+
+Naclac computes the on-chain space an account needs from the types in its struct, the serialization layout, and any capacity limits you declare. This page shows the size of every supported type, how the `SPACE` constant is generated, and how `init` uses it to create rent-exempt accounts.
+
+## Discriminator size
+
+Every `#[account]` and `#[event]` type carries a discriminator prefix. The default is 8 bytes derived from `sha256("account:<Name>")[..8]` (or `event:<Name>` for events). You can override it with 1 to 8 bytes:
+
+```rust examples/types-lab/variants/heap/src/state.rs
+#[account(discriminator = [3, 0, 0, 1])]
+pub struct Lab {
+    // ...
+}
+```
+
+The discriminator is stored at the start of account data and is included in every `SPACE` calculation.
+
+## Type size by layout
+
+### Fixed-size primitives
+
+These types have the same size in every layout.
+
+| Type | Size (bytes) |
+| --- | --- |
+| `bool` / `Bool` | 1 |
+| `u8` / `i8` | 1 |
+| `u16` / `i16` | 2 |
+| `u32` / `i32` / `f32` | 4 |
+| `u64` / `i64` / `f64` | 8 |
+| `u128` / `i128` | 16 |
+| `Address` | 32 |
+| `usize` / `isize` | 8 (treated as `u64` / `i64` on the wire) |
+
+### Arrays and fixed-size types
+
+| Type | Size (bytes) |
+| --- | --- |
+| `[T; N]` | `N * size_of::<T>()` |
+| `FixedVec<T, N>` | `2 + N * size_of::<T>()` |
+| `FixedString<N>` | `2 + N` |
+| `Opt<T>` | `1 + size_of::<T>()` |
+
+`FixedVec<T, N>` stores a two-byte little-endian length plus `N` slots. `FixedString<N>` is a `FixedVec<u8, N>` with string operations. `Opt<T>` stores a one-byte tag plus the value, zero-padded to the size of `T` when the tag is 0.
+
+```rust pod/src/fixed_vec.rs
+#[repr(C, packed)]
+pub struct FixedVec<T: Pod, const N: usize> {
+    len: [u8; 2],
+    data: [T; N],
+}
+```
+
+```rust pod/src/opt.rs
+#[repr(C, packed)]
+pub struct Opt<T: Pod> {
+    tag: u8,
+    value: T,
+}
+```
+
+### Variable-size types (borsh and wincode only)
+
+These types are rejected in zero-copy `#[account]` structs. Their size depends on the value, so you must declare a maximum with `#[max_len(N)]` when the framework needs to compute `SPACE` for `init`.
+
+| Type | Size formula |
+| --- | --- |
+| `String` | `4 + len_in_bytes` |
+| `Vec<T>` | `4 + len * size_of::<T>()` |
+| `Option<T>` | `1 + size_of::<T>()` |
+
+The `4` is a `u32` length prefix. `Option<T>` uses a one-byte tag plus the payload size.
+
+### Enum size
+
+Enums in borsh and wincode occupy `1 + max_variant_size` bytes: a one-byte discriminant plus the largest variant's fields. In zero-copy, enums are stored as `ZcEnum<E>`, whose size equals the largest variant's packed size plus the tag width (1, 2, or more bytes depending on `#[repr(...)]`). The `#[defined_type]` macro generates the exact `ZcCodec::SIZE` constant.
+
+## The `SPACE` constant
+
+The `#[account]` macro generates `const SPACE: usize` for every account type. Its value depends on the layout.
+
+### Zero-copy (bytemuck)
+
+```rust derive/src/account/mod.rs
+pub const SPACE: usize = core::mem::size_of::<Self>() + Self::DISCRIMINATOR.len();
+```
+
+Because zero-copy structs are `#[repr(C, packed)]` with alignment 1, `size_of::<Self>()` is the exact sum of every field size with no padding. The discriminator length is added automatically.
+
+### Borsh and wincode
+
+```rust derive/src/account/mod.rs
+pub const SPACE: usize = Self::DISCRIMINATOR.len() + /* field sizes */;
+```
+
+For fixed-size fields, the macro sums their `SerializedBounds::MAX_SIZE`. For dynamic fields (`String`, `Vec<T>`), it uses the `#[max_len(N)]` limit:
+
+| Field type | `#[max_len]` shape | Computed size |
+| --- | --- | --- |
+| `String` | `#[max_len(8)]` | `4 + 8 = 12` |
+| `Vec<u16>` | `#[max_len(3)]` | `4 + 3 * 2 = 10` |
+| `Vec<String>` | `#[max_len(2, 5)]` | `4 + 2 * (4 + 5) = 22` |
+| `Option<String>` | `#[max_len(3)]` | `1 + 4 + 3 = 8` |
+
+When a `Vec` or `String` field has no `#[max_len]`, the macro emits a compile error so that `SPACE` cannot be used in an `init` constraint:
+
+```text
+Naclac Error: `Lab.scores` is Vec/String with no `#[max_len(N)]`, so its size is unknown.
+Add `#[max_len(N)]`, or set `space = ..` on the `init` field.
+```
+
+## Examples
+
+### Fixed-size account
+
+```rust examples/types-lab/variants/zc/src/state.rs
+#[account(discriminator = [3, 0, 0, 2])]
+pub struct Note {
+    pub bump: u8,
+    pub value: u64,
+}
+```
+
+| Component | Size |
+| --- | --- |
+| Discriminator | 4 |
+| `bump` | 1 |
+| `value` | 8 |
+| **Total** | **13** |
+
+`Note::SPACE` is `13` on every layout because both fields are fixed-size primitives.
+
+### Dynamic account with max_len
+
+```rust examples/types-lab/variants/heap/src/state.rs
+#[account(discriminator = [3, 0, 0, 1])]
+pub struct Lab {
+    pub bump: u8,
+    pub authority: Address,
+    // ... many fixed fields ...
+    #[max_len(4)]
+    pub scores: Vec<u64>,
+    #[max_len(16)]
+    pub name: String,
+    #[max_len(3)]
+    pub members: Vec<Address>,
+    pub counter: u8,
+}
+```
+
+| Component | Size |
+| --- | --- |
+| Discriminator | 4 |
+| Fixed fields (`bump` through `wide`) | Sum of primitives + arrays + enums |
+| `scores: Vec<u64>` with `#[max_len(4)]` | `4 + 4 * 8 = 36` |
+| `name: String` with `#[max_len(16)]` | `4 + 16 = 20` |
+| `members: Vec<Address>` with `#[max_len(3)]` | `4 + 3 * 32 = 100` |
+| `flags: Vec<bool>` with `#[max_len(8)]` | `4 + 8 * 1 = 12` |
+| `counter` | 1 |
+| **Total** | **Computed by `#[account]` as `Lab::SPACE`** |
+
+### Zero-copy account with fixed-capacity fields
+
+```rust examples/types-lab/variants/zc/src/state.rs
+#[account(discriminator = [3, 0, 0, 1])]
+pub struct Lab {
+    pub bump: u8,
+    pub authority: Address,
+    pub flag: Bool,
+    pub small: u8,
+    pub short: u16,
+    pub medium: u32,
+    pub large: u64,
+    pub huge: u128,
+    pub single: f32,
+    pub double: f64,
+    pub key: Address,
+    pub bytes: [u8; 8],
+    pub matrix: [u16; 4],
+    pub color: ZcEnum<Color>,
+    pub limits: Limits,
+    pub scores: FixedVec<u64, 4>,
+    pub name: FixedString<16>,
+    pub members: FixedVec<Address, 3>,
+    pub flags: FixedVec<Bool, 8>,
+    pub counter: u8,
+}
+```
+
+| Component | Size |
+| --- | --- |
+| Discriminator | 4 |
+| `bump` | 1 |
+| `authority` | 32 |
+| `flag` | 1 |
+| `small` | 1 |
+| `short` | 2 |
+| `medium` | 4 |
+| `large` | 8 |
+| `huge` | 16 |
+| `single` | 4 |
+| `double` | 8 |
+| `key` | 32 |
+| `bytes` | 8 |
+| `matrix` | 8 |
+| `color` (`ZcEnum<Color>`) | `ZcCodec::SIZE` (tag + largest variant) |
+| `limits` (`Limits` struct) | Sum of its `Pod` fields |
+| `scores` (`FixedVec<u64, 4>`) | `2 + 4 * 8 = 34` |
+| `name` (`FixedString<16>`) | `2 + 16 = 18` |
+| `members` (`FixedVec<Address, 3>`) | `2 + 3 * 32 = 98` |
+| `flags` (`FixedVec<Bool, 8>`) | `2 + 8 * 1 = 10` |
+| `counter` | 1 |
+| **Total** | **`Lab::SPACE = size_of::<Lab>() + 4`** |
+
+## Init and rent
+
+When you use `#[account(init, payer = payer, ...)]`, Naclac reads `T::SPACE` automatically unless you override it with `space = <expr>`.
+
+```rust
+#[account(init, payer = payer, seeds = [b"lab"], bump)]
+pub lab: Account<Lab>,
+```
+
+The generated init CPI passes `Lab::SPACE` to the system program and funds the account with `LazyRent::minimum_balance(Lab::SPACE)`.
+
+```rust derive/src/accounts/field/init_cpi/system_create.rs
+let __space = (#inner_type::SPACE) as usize;
+let __lamports = __naclac_rent.minimum_balance(__space)?;
+```
+
+On Pinocchio, `LazyRent` reads the `Rent` sysvar on first use and caches it. On the Solana runtime, it reads `Rent` via `Sysvar::get()` and caches the result in a `OnceCell`.
+
+```rust core/src/realloc.rs
+pub struct LazyRent {
+    rent: OnceCell<Rent>,
+}
+
+impl LazyRent {
+    pub fn minimum_balance(&self, space: usize) -> Result<u64> {
+        match self.rent.get() {
+            Some(rent) => minimum_balance_under(rent, space),
+            None => {
+                let rent = <Rent as Sysvar>::get()?;
+                let balance = minimum_balance_under(&rent, space);
+                let _ = self.rent.set(rent);
+                balance
+            }
+        }
+    }
+}
+```
+
+You can override `SPACE` when the automatic value is not what you need:
+
+```rust
+#[account(init, payer = payer, space = 8 + 32 + 100)]
+pub custom: Account<Custom>,
+```
+
+This bypasses `T::SPACE` entirely and creates the account with the exact byte count you specify. You are still responsible for making sure the size is large enough for the discriminator plus the serialized data.
+
+## realloc
+
+The `#[account(realloc = space, realloc::payer = payer)]` constraint resizes an existing account and adjusts its lamports to maintain rent exemption. The space expression can use `bumps.<field>` when the new size depends on a PDA bump.
+
+```rust
+#[account(realloc = 8 + new_data.len(), realloc::payer = payer)]
+pub log: Account<Log>,
+```
+
+Growing an account debits the payer via a System Program CPI. Shrinking refunds the excess lamports directly. See [Realloc](/concepts/realloc) for the full constraint reference.
+
+## Summary
+
+Use this checklist when deciding how much space to allocate:
+
+1. Start with the discriminator (default 8 bytes, or your override).
+2. Add the size of every fixed field from the tables above.
+3. For borsh/wincode dynamic fields, add `4 + max_len * element_size` and attach `#[max_len(N)]`.
+4. For zero-copy, use `FixedVec`, `FixedString`, `Opt`, and `ZcEnum` instead of `Vec`, `String`, `Option`, and plain enum fields.
+5. Let `#[account]` compute `SPACE` automatically, or override with `space = ...` when you need a non-default size.
+6. Ensure the payer has enough lamports for `LazyRent::minimum_balance(space)`.

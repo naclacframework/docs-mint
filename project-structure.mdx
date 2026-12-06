@@ -31,7 +31,7 @@ wallet = "~/.config/solana/id.json"
 
 [scripts]
 test-rust = "cargo test -- --show-output"
-test-node = "./node_modules/.bin/ts-mocha -p ./tsconfig.json --timeout 1000000 \"tests/**/*.ts\""
+test-node = "node_modules/.bin/ts-mocha -p ./tsconfig.json --timeout 1000000 \"tests/**/*.ts\""
 ```
 
 A full reference for every section and key is available on the [Naclac.toml](/cli/naclac-toml) page.
@@ -100,6 +100,15 @@ counter-client = { version = "0.1.0", path = "../../artifacts/clients/rust/count
 workspace = true
 ```
 
+<Note>
+  SPL Token types and ATA helpers require the `token` feature on `naclac-lang`, and Metaplex Core support requires the `metadata` feature.
+
+  ```toml
+  [dependencies]
+  naclac-lang = { version = "0.1.0", features = ["token"] }
+  ```
+</Note>
+
 Key features:
 
 | Feature | Purpose |
@@ -109,6 +118,8 @@ Key features:
 | `idl-build` | Generates the JSON interface description during build |
 | `debug-mode` | Enables extra logging and assertions |
 | `bytemuck` / `wincode` / `borsh` | Selects the account-data layout |
+| `token` | Enables SPL Token types and CPI helpers |
+| `metadata` | Enables Metaplex Core support |
 
 ### src/ directory
 
@@ -124,7 +135,7 @@ The source tree follows a convention that the framework recognizes:
 | `errors.rs` | `#[error_code]` enums |
 | `constants.rs` | Seeds and other static values |
 
-When you create a program with `--empty`, `lib.rs` contains an empty `#[program]` module and the remaining files are empty stubs.
+When you pass `--empty` to `naclac init`, `lib.rs` contains an empty `#[program]` module and the remaining files are empty stubs.
 
 ## Tests
 

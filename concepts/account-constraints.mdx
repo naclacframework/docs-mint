@@ -1,6 +1,6 @@
 ---
 title: "Account Constraints"
-description: "Complete reference for every"
+description: "Complete reference for every account constraint supported by Naclac."
 sidebarTitle: "Account Constraints"
 ---
 
@@ -46,6 +46,7 @@ The following constraints are parsed in `derive/src/accounts/field/parser/attrs.
 | `owner = <expr>` | Checks that the account's owning program matches the given address or field. |
 | `address = <expr>` | Checks that the account's own public key matches the given address or expression. |
 | `executable` | Requires the account to be marked executable. |
+| `extra_accounts = [..]` | Declares additional accounts required by an `init_if_needed` Associated Token Account. |
 
 ### Relations and custom checks
 
@@ -53,7 +54,6 @@ The following constraints are parsed in `derive/src/accounts/field/parser/attrs.
 | --- | --- |
 | `<field> = <expr>` | Relational constraint: checks that the named field of the account data (for example, `admin`) equals the value of another field or expression. |
 | `<field> = <expr> @ Error` | Same as above, but returns a custom error instead of the default `NaclacError::Unauthorized`. |
-| `constraint = <expr>` | Arbitrary boolean expression evaluated after all other constraints. Returns `NaclacError::ConstraintViolated` on failure. |
 
 ### Lifecycle
 
@@ -62,8 +62,19 @@ The following constraints are parsed in `derive/src/accounts/field/parser/attrs.
 | `close = <field>` | Drains lamports to the named destination, zeroes data, and reassigns ownership to the System Program. |
 | `rent_exempt` | Requires the account's lamport balance to meet the rent-exempt minimum for its current data length. |
 | `realloc = <expr>` | Resizes the account to a new space value. Requires `realloc::payer = <field>` to fund the change. |
-| `realloc::grow_only` | Prevents shrinking when combined with `realloc`. |
-| `realloc::any_of = [TypeA, TypeB]` | Restricts realloc to a fixed set of known account types. |
+| `realloc::grow_only` | Prevents shrinking; only valid when combined with `realloc::any_of = [...]`. |
+| `realloc::any_of = [TypeA, TypeB]` | Restricts realloc to a fixed set of known account types. The field must be `UncheckedAccount` because the constraint reads the raw account bytes to identify the type. |
+
+<Note>
+  Token namespaces (`token::`, `mint::`, `associated_token::`) require the `token` feature on `naclac-lang`. Add it to your program's `Cargo.toml`:
+
+  ```toml
+  [dependencies]
+  naclac-lang = { version = "0.1.0", features = ["token"] }
+  ```
+
+  The `token` feature includes ATA support automatically.
+</Note>
 
 ### Token namespaces
 
@@ -213,7 +224,7 @@ pub struct CheckExternalPda {
     #[account(
         seeds = [SEED_EXTERNAL_PDA, authority.address().as_ref()],
         bump = bump,
-        seeds::program = SYSTEM_PROGRAM_ID
+        seeds::program = naclac_lang::prelude::SYSTEM_PROGRAM_ID
     )]
     pub target: UncheckedAccount,
 

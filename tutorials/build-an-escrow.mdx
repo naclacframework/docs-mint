@@ -1,0 +1,705 @@
+---
+title: "Build an Escrow"
+description: "Build a two-party token escrow program with make, take, and cancel instructions."
+sidebarTitle: "Build an Escrow"
+---
+
+In this tutorial, you build a two-party token escrow program. One party (the maker) locks Token A into a vault and records how much Token B they want in exchange. A second party (the taker) can complete the swap by transferring Token B to the maker and receiving Token A from the vault. The maker can also cancel the escrow to reclaim their tokens.
+
+You will write the program using Naclac's `#[account]`, `#[derive(Accounts)]`, and `#[program]` macros, use token account constraints and CPI helpers for SPL Token transfers, and write a Rust integration test that exercises the full lifecycle on a local LiteSVM.
+
+## Prerequisites
+
+- Naclac CLI installed (see [Installation](/installation))
+- Basic familiarity with Naclac programs, accounts, and PDAs (see [Programs](/concepts/programs) and [Accounts](/concepts/accounts))
+- SPL Token concepts (see [Token programs](/guides/tokens))
+
+## What you will build
+
+The escrow has three instructions:
+
+1. `make` - The maker deposits Token A into a vault and creates an `EscrowState` PDA that stores the trade terms.
+2. `take` - The taker transfers Token B to the maker, receives Token A from the vault, and closes both the escrow state and the vault token account.
+3. `cancel` - The maker refunds Token A from the vault back to themselves and closes the escrow state and the vault token account.
+
+## Project setup
+
+Create a new Naclac workspace and a program crate:
+
+```bash
+naclac init escrow-tutorial
+cd escrow-tutorial
+naclac add escrow
+```
+
+<Note>
+  Token types (`Mint`, `TokenAccount`, and ATA helpers) require the `token` feature on `naclac-lang`. Make sure your program `Cargo.toml` includes it:
+
+  ```toml
+  [dependencies]
+  naclac-lang = { version = "0.1.0", features = ["token"] }
+  ```
+
+  This feature enables `naclac-token` and the associated SPL Token account types and CPI helpers used throughout this tutorial.
+</Note>
+
+## Step 1: Define the escrow state
+
+Create `programs/escrow/src/state/escrow_state.rs` to hold the trade terms. The account is a PDA derived from the seed `"escrow"`, the maker address, and a user-supplied `id`.
+
+```rust programs/escrow/src/state/escrow_state.rs
+use {crate::constants::SEED_ESCROW, naclac_lang::prelude::*};
+
+#[account]
+#[seeds(SEED_ESCROW, maker, id: u64)]
+pub struct EscrowState {
+    pub maker: Address,
+    pub mint_a: Address,
+    pub mint_b: Address,
+    pub amount_a: u64,
+    pub amount_b: u64,
+    pub bump: u8,
+}
+```
+
+The `#[seeds]` attribute tells Naclac how to derive the PDA. The `maker` and `id` fields are supplied at runtime through the instruction's `#[instruction(id: u64)]` attribute.
+
+Create `programs/escrow/src/constants.rs` with the seed prefix:
+
+```rust programs/escrow/src/constants.rs
+pub const SEED_ESCROW: &[u8] = b"escrow";
+```
+
+Re-export the state module in `programs/escrow/src/state/mod.rs`:
+
+```rust programs/escrow/src/state/mod.rs
+pub mod escrow_state;
+pub use escrow_state::*;
+```
+
+## Step 2: Define custom errors and events
+
+Create `programs/escrow/src/errors.rs` for the two error cases you will use:
+
+```rust programs/escrow/src/errors.rs
+use naclac_lang::prelude::*;
+
+#[error_code]
+pub enum EscrowError {
+    /// Invalid mint for the trade.
+    InvalidMint,
+    /// The amount provided must be greater than zero.
+    ZeroAmount,
+}
+```
+
+Create `programs/escrow/src/events.rs` to emit state changes:
+
+```rust programs/escrow/src/events.rs
+use naclac_lang::prelude::*;
+
+#[event]
+pub struct EscrowCreated {
+    pub maker: Address,
+    pub amount_a: u64,
+    pub amount_b: u64,
+}
+
+#[event]
+pub struct EscrowExchanged {
+    pub taker: Address,
+    pub amount_a: u64,
+    pub amount_b: u64,
+}
+
+#[event]
+pub struct EscrowCancelled {
+    pub maker: Address,
+    pub amount_a: u64,
+}
+```
+
+## Step 3: Implement the make instruction
+
+Create `programs/escrow/src/instructions/make.rs`. The maker signs the transaction and provides the two mints, the amounts, and the escrow ID.
+
+```rust programs/escrow/src/instructions/make.rs
+use {
+    crate::{errors::EscrowError, events::EscrowCreated, state::escrow_state::EscrowState},
+    naclac_lang::prelude::*,
+};
+
+#[derive(Accounts)]
+#[instruction(id: u64)]
+pub struct Make {
+    #[account(mut)]
+    pub maker: Signer,
+    pub mint_a: Account<Mint>,
+    pub mint_b: Account<Mint>,
+    #[account(
+        init,
+        payer = maker,
+        seeds = EscrowState::seeds(maker.address(), id),
+        bump
+    )]
+    pub escrow_state: Account<EscrowState>,
+    #[account(
+        mut,
+        token::mint = mint_a,
+        token::authority = escrow_state,
+    )]
+    pub vault_token_account: Account<TokenAccount>,
+    #[account(
+        mut,
+        token::mint = mint_a,
+        token::authority = maker,
+    )]
+    pub maker_token_account_a: Account<TokenAccount>,
+    pub token_program: Program<Token>,
+    pub system_program: Program<System>,
+}
+pub fn make(ctx: Context<Make>, _id: u64, amount_a: u64, amount_b: u64) -> Result {
+    require!(amount_a > 0 && amount_b > 0, EscrowError::ZeroAmount);
+
+    let escrow = &mut ctx.accounts.escrow_state;
+    escrow.maker = ctx.accounts.maker.address();
+    escrow.mint_a = ctx.accounts.mint_a.address();
+    escrow.mint_b = ctx.accounts.mint_b.address();
+    escrow.amount_a = amount_a;
+    escrow.amount_b = amount_b;
+    escrow.bump = ctx.bumps.escrow_state;
+    // Transfer Token A from maker's token account to the vault token account
+    let decimals = ctx.accounts.mint_a.decimals();
+    ctx.accounts.token_program.transfer_checked(
+        TransferCheckedAccounts {
+            from: &mut ctx.accounts.maker_token_account_a,
+            mint: &ctx.accounts.mint_a,
+            to: &mut ctx.accounts.vault_token_account,
+            authority: &ctx.accounts.maker,
+        },
+        amount_a,
+        decimals,
+    )?;
+    emit!(EscrowCreated {
+        maker: ctx.accounts.maker.address(),
+        amount_a,
+        amount_b,
+    });
+    Ok(())
+}
+```
+
+<Note>
+  The `token::mint` and `token::authority` constraints on `vault_token_account` and `maker_token_account_a` verify the SPL Token layout before the handler runs. If the accounts do not match, the transaction fails before reaching your code.
+</Note>
+
+## Step 4: Implement the take instruction
+
+Create `programs/escrow/src/instructions/take.rs`. The taker supplies the escrow ID and all accounts needed to complete the swap. The instruction validates the escrow PDA, performs the two token transfers, closes the vault token account, and closes the escrow state PDA.
+
+```rust programs/escrow/src/instructions/take.rs
+use {
+    crate::{errors::EscrowError, events::EscrowExchanged, state::escrow_state::EscrowState},
+    naclac_lang::prelude::*,
+};
+
+#[derive(Accounts)]
+#[instruction(id: u64)]
+pub struct Take {
+    #[account(mut)]
+    pub taker: Signer,
+
+    /// SAFETY: Verified through `escrow_state` PDA seed derivation; receives rent on close.
+    #[account(mut)]
+    pub maker: UncheckedAccount,
+
+    pub mint_a: Account<Mint>,
+    pub mint_b: Account<Mint>,
+
+    #[account(
+        mut,
+        seeds = EscrowState::seeds(maker.address(), id),
+        bump = escrow_state.bump,
+        close = maker,
+        mint_a = mint_a @ EscrowError::InvalidMint,
+        mint_b = mint_b @ EscrowError::InvalidMint,
+    )]
+    pub escrow_state: Account<EscrowState>,
+
+    #[account(
+        mut,
+        token::mint = mint_a,
+        token::authority = escrow_state,
+    )]
+    pub vault_token_account: Account<TokenAccount>,
+
+    #[account(
+        mut,
+        token::mint = mint_a,
+        token::authority = taker,
+    )]
+    pub taker_token_account_a: Account<TokenAccount>,
+
+    #[account(
+        mut,
+        token::mint = mint_b,
+        token::authority = taker,
+    )]
+    pub taker_token_account_b: Account<TokenAccount>,
+
+    #[account(
+        mut,
+        token::mint = mint_b,
+        token::authority = maker,
+    )]
+    pub maker_token_account_b: Account<TokenAccount>,
+
+    pub token_program: Program<Token>,
+    pub system_program: Program<System>,
+}
+
+pub fn take(ctx: Context<Take>, id: u64) -> Result {
+    let decimals_b = ctx.accounts.mint_b.decimals();
+    ctx.accounts.token_program.transfer_checked(
+        TransferCheckedAccounts {
+            from: &mut ctx.accounts.taker_token_account_b,
+            mint: &ctx.accounts.mint_b,
+            to: &mut ctx.accounts.maker_token_account_b,
+            authority: &ctx.accounts.taker,
+        },
+        ctx.accounts.escrow_state.amount_b,
+        decimals_b,
+    )?;
+
+    ctx.accounts
+        .with_escrow_state_signer(id, ctx.bumps.escrow_state, |accounts, signer| {
+            let decimals_a = accounts.mint_a.decimals();
+            accounts.token_program.transfer_checked_signed(
+                TransferCheckedAccounts {
+                    from: &mut accounts.vault_token_account,
+                    mint: &accounts.mint_a,
+                    to: &mut accounts.taker_token_account_a,
+                    authority: &accounts.escrow_state,
+                },
+                accounts.escrow_state.amount_a,
+                decimals_a,
+                signer,
+            )?;
+
+            accounts.token_program.close_account_signed(
+                CloseAccountAccounts {
+                    account: &mut accounts.vault_token_account,
+                    destination: &mut accounts.maker,
+                    authority: &accounts.escrow_state,
+                },
+                signer,
+            )
+        })?;
+
+    emit!(EscrowExchanged {
+        taker: ctx.accounts.taker.address(),
+        amount_a: ctx.accounts.escrow_state.amount_a,
+        amount_b: ctx.accounts.escrow_state.amount_b,
+    });
+
+    Ok(())
+}
+```
+
+The `with_escrow_state_signer` helper derives a signer from the escrow PDA seeds so the SPL Token program accepts the vault's authority. The `close = maker` constraint on `escrow_state` refunds the rent to the maker when the account is closed.
+
+## Step 5: Implement the cancel instruction
+
+Create `programs/escrow/src/instructions/cancel.rs`. The maker cancels the escrow and reclaims Token A.
+
+```rust programs/escrow/src/instructions/cancel.rs
+use {
+    crate::{errors::EscrowError, events::EscrowCancelled, state::escrow_state::EscrowState},
+    naclac_lang::prelude::*,
+};
+
+#[derive(Accounts)]
+#[instruction(id: u64)]
+pub struct Cancel {
+    #[account(mut)]
+    pub maker: Signer,
+
+    pub mint_a: Account<Mint>,
+
+    #[account(
+        mut,
+        seeds = EscrowState::seeds(maker.address(), id),
+        bump = escrow_state.bump,
+        close = maker,
+        mint_a = mint_a @ EscrowError::InvalidMint,
+    )]
+    pub escrow_state: Account<EscrowState>,
+
+    #[account(
+        mut,
+        token::mint = mint_a,
+        token::authority = escrow_state,
+    )]
+    pub vault_token_account: Account<TokenAccount>,
+
+    #[account(
+        mut,
+        token::mint = mint_a,
+        token::authority = maker,
+    )]
+    pub maker_token_account_a: Account<TokenAccount>,
+
+    pub token_program: Program<Token>,
+    pub system_program: Program<System>,
+}
+
+pub fn cancel(ctx: Context<Cancel>, id: u64) -> Result {
+    ctx.accounts
+        .with_escrow_state_signer(id, ctx.bumps.escrow_state, |accounts, signer| {
+            let decimals = accounts.mint_a.decimals();
+            accounts.token_program.transfer_checked_signed(
+                TransferCheckedAccounts {
+                    from: &mut accounts.vault_token_account,
+                    mint: &accounts.mint_a,
+                    to: &mut accounts.maker_token_account_a,
+                    authority: &accounts.escrow_state,
+                },
+                accounts.escrow_state.amount_a,
+                decimals,
+                signer,
+            )?;
+
+            accounts.token_program.close_account_signed(
+                CloseAccountAccounts {
+                    account: &mut accounts.vault_token_account,
+                    destination: &mut accounts.maker,
+                    authority: &accounts.escrow_state,
+                },
+                signer,
+            )
+        })?;
+
+    emit!(EscrowCancelled {
+        maker: ctx.accounts.maker.address(),
+        amount_a: ctx.accounts.escrow_state.amount_a,
+    });
+
+    Ok(())
+}
+```
+
+## Step 6: Wire the program module
+
+Create `programs/escrow/src/instructions/mod.rs` to export the three instruction modules:
+
+```rust programs/escrow/src/instructions/mod.rs
+pub mod cancel;
+pub mod make;
+pub mod take;
+
+pub use cancel::*;
+pub use make::*;
+pub use take::*;
+```
+
+Create the program entry point in `programs/escrow/src/lib.rs`:
+
+```rust programs/escrow/src/lib.rs
+#![no_std]
+use naclac_lang::prelude::*;
+
+declare_id!("BUnzdon444sj9eHgaCNgnNk3ckdKc5xSgyax946Uuvau");
+
+pub mod constants;
+pub mod errors;
+pub mod events;
+pub mod instructions;
+pub mod state;
+
+use instructions::*;
+
+#[program]
+pub mod escrow {
+    pub fn make(ctx: Context<Make>, id: u64, amount_a: u64, amount_b: u64) -> Result {
+        make::make(ctx, id, amount_a, amount_b)
+    }
+
+    pub fn take(ctx: Context<Take>, id: u64) -> Result {
+        take::take(ctx, id)
+    }
+
+    pub fn cancel(ctx: Context<Cancel>, id: u64) -> Result {
+        cancel::cancel(ctx, id)
+    }
+}
+```
+
+## Step 7: Build and test
+
+Run the build to generate the IDL and Rust client:
+
+```bash
+naclac build
+```
+
+The generated Rust client is placed under `artifacts/clients/rust/escrow/`. The test lives inside the program crate under `tests/escrow_test.rs` and uses the generated client together with `naclac-client` helpers.
+
+Here is a condensed version of the integration test that demonstrates the full lifecycle:
+
+```rust programs/escrow/tests/escrow_test.rs
+use {
+    escrow_client::{
+        get_escrow_state_pda,
+        instructions::{
+            build_cancel, build_make, build_take, CancelAccounts, MakeAccounts, TakeAccounts,
+        },
+        state::{fetch_escrow_state, EscrowState},
+        types::{EscrowCancelled, EscrowCreated, EscrowExchanged, PROGRAM_ID},
+    },
+    naclac_client::{
+        utils::{
+            create_ata_with_program, create_mint_with_program, load_node_wallet,
+            mint_to_with_program, transfer_sol, TOKEN_PROGRAM_ID,
+        },
+        *,
+    },
+};
+
+#[test]
+fn test_escrow_lifecycle() {
+    let name = "SPL Token";
+    println!("\n🚀 [{}] Starting Escrow Lifecycle Test...", name);
+
+    // 1. Setup the provider
+    let cluster = "litesvm";
+    let payer = load_node_wallet().expect("Failed to load local Solana keypair");
+    let provider = NaclacProvider::new(cluster, payer).expect("Failed to construct NaclacProvider");
+    let token_program_id = TOKEN_PROGRAM_ID;
+
+    let maker_address = provider.payer.address();
+    let taker = Keypair::new();
+    let taker_address = taker.address();
+    transfer_sol(&provider, &taker_address, 1_000_000_000).expect("Failed to fund taker");
+
+    // 2. Setup Mint A and Mint B
+    let mint_a_signer = Keypair::new();
+    let mint_a = mint_a_signer.address();
+    create_mint_with_program(
+        &provider,
+        &mint_a_signer,
+        &provider.payer.address(),
+        9,
+        &token_program_id,
+    )
+    .expect("Failed to create mint A");
+
+    let mint_b_signer = Keypair::new();
+    let mint_b = mint_b_signer.address();
+    create_mint_with_program(
+        &provider,
+        &mint_b_signer,
+        &provider.payer.address(),
+        9,
+        &token_program_id,
+    )
+    .expect("Failed to create mint B");
+
+    // 3. Setup Associated Token Accounts
+    let maker_token_account_a =
+        create_ata_with_program(&provider, &mint_a, &maker_address, &token_program_id)
+            .expect("Failed to create maker ATA A");
+    let maker_token_account_b =
+        create_ata_with_program(&provider, &mint_b, &maker_address, &token_program_id)
+            .expect("Failed to create maker ATA B");
+    let taker_token_account_a =
+        create_ata_with_program(&provider, &mint_a, &taker_address, &token_program_id)
+            .expect("Failed to create taker ATA A");
+    let taker_token_account_b =
+        create_ata_with_program(&provider, &mint_b, &taker_address, &token_program_id)
+            .expect("Failed to create taker ATA B");
+
+    // Mint initial tokens
+    let initial_maker_a = 1_000_000_000u64;
+    let initial_taker_b = 2_000_000_000u64;
+    mint_to_with_program(
+        &provider,
+        &mint_a,
+        &maker_token_account_a,
+        &provider.payer,
+        initial_maker_a,
+        &token_program_id,
+    )
+    .expect("Failed to mint to maker ATA A");
+    mint_to_with_program(
+        &provider,
+        &mint_b,
+        &taker_token_account_b,
+        &provider.payer,
+        initial_taker_b,
+        &token_program_id,
+    )
+    .expect("Failed to mint to taker ATA B");
+
+    let fetcher = AccountFetcher::new(&provider);
+
+    // =========================================================================
+    // FLOW 1: Make & Cancel
+    // =========================================================================
+    let id_cancel = 1u64;
+    let (escrow_pda_cancel, _bump) = get_escrow_state_pda(&PROGRAM_ID, &maker_address, id_cancel);
+    let vault_token_account_cancel =
+        create_ata_with_program(&provider, &mint_a, &escrow_pda_cancel, &token_program_id)
+            .expect("Failed to create vault ATA for cancel");
+
+    let amount_a_cancel = 400_000_000u64;
+    let amount_b_cancel = 800_000_000u64;
+
+    build_make(
+        &provider,
+        PROGRAM_ID,
+        id_cancel,
+        amount_a_cancel,
+        amount_b_cancel,
+        MakeAccounts {
+            maker: maker_address,
+            mint_a,
+            mint_b,
+            escrow_state: escrow_pda_cancel,
+            vault_token_account: vault_token_account_cancel,
+            maker_token_account_a,
+            token_program: token_program_id,
+            system_program: Address::default(),
+        },
+    )
+    .send_and_confirm()
+    .unwrap();
+
+    // Cancel
+    let tx_meta_cancel = build_cancel(
+        &provider,
+        PROGRAM_ID,
+        id_cancel,
+        CancelAccounts {
+            maker: maker_address,
+            mint_a,
+            escrow_state: escrow_pda_cancel,
+            vault_token_account: vault_token_account_cancel,
+            maker_token_account_a,
+            token_program: token_program_id,
+            system_program: Address::default(),
+        },
+    )
+    .send_and_confirm()
+    .unwrap();
+
+    let cancel_events: Vec<EscrowCancelled> = tx_meta_cancel
+        .parse_events_zero_copy()
+        .expect("Failed to parse cancel events");
+    assert!(!cancel_events.is_empty());
+    assert_eq!(cancel_events[0].maker, maker_address);
+    assert_eq!(cancel_events[0].amount_a, amount_a_cancel);
+
+    // Verify balances and closed accounts
+    let maker_a_balance: TokenAccount = fetcher.fetch(&maker_token_account_a).unwrap();
+    assert_eq!(maker_a_balance.amount(), initial_maker_a);
+    assert!(provider.get_account(&escrow_pda_cancel).is_err());
+    assert!(provider.get_account(&vault_token_account_cancel).is_err());
+
+    // =========================================================================
+    // FLOW 2: Make & Take
+    // =========================================================================
+    let id_take = 2u64;
+    let (escrow_pda_take, _bump) = get_escrow_state_pda(&PROGRAM_ID, &maker_address, id_take);
+    let vault_token_account_take =
+        create_ata_with_program(&provider, &mint_a, &escrow_pda_take, &token_program_id)
+            .expect("Failed to create vault ATA for take");
+
+    let amount_a_take = 500_000_000u64;
+    let amount_b_take = 1_000_000_000u64;
+
+    build_make(
+        &provider,
+        PROGRAM_ID,
+        id_take,
+        amount_a_take,
+        amount_b_take,
+        MakeAccounts {
+            maker: maker_address,
+            mint_a,
+            mint_b,
+            escrow_state: escrow_pda_take,
+            vault_token_account: vault_token_account_take,
+            maker_token_account_a,
+            token_program: token_program_id,
+            system_program: Address::default(),
+        },
+    )
+    .send_and_confirm()
+    .unwrap();
+
+    let tx_meta_take = build_take(
+        &provider,
+        PROGRAM_ID,
+        id_take,
+        TakeAccounts {
+            taker: taker_address,
+            maker: maker_address,
+            mint_a,
+            mint_b,
+            escrow_state: escrow_pda_take,
+            vault_token_account: vault_token_account_take,
+            taker_token_account_a,
+            taker_token_account_b,
+            maker_token_account_b,
+            token_program: token_program_id,
+            system_program: Address::default(),
+        },
+    )
+    .signer(&taker)
+    .send_and_confirm()
+    .unwrap();
+
+    let take_events: Vec<EscrowExchanged> = tx_meta_take
+        .parse_events_zero_copy()
+        .expect("Failed to parse take events");
+    assert!(!take_events.is_empty());
+    assert_eq!(take_events[0].taker, taker_address);
+
+    // Verify balances
+    let maker_b_balance: TokenAccount = fetcher.fetch(&maker_token_account_b).unwrap();
+    assert_eq!(maker_b_balance.amount(), amount_b_take);
+
+    let taker_a_balance: TokenAccount = fetcher.fetch(&taker_token_account_a).unwrap();
+    assert_eq!(taker_a_balance.amount(), amount_a_take);
+
+    assert!(provider.get_account(&escrow_pda_take).is_err());
+    assert!(provider.get_account(&vault_token_account_take).is_err());
+}
+```
+
+Run the test with the CLI:
+
+```bash
+naclac test -r
+```
+
+The test exercises both the cancel flow (make then cancel) and the take flow (make then take), verifies token balances, checks emitted events, and asserts that both the escrow state PDA and the vault token account are closed at the end of each flow.
+
+## Summary
+
+You built an escrow program with:
+
+- A seeded `EscrowState` PDA that stores trade terms
+- Token account constraints to validate SPL Token accounts declaratively
+- `transfer_checked` and `transfer_checked_signed` CPIs for safe token movement
+- A `close_account_signed` CPI to reclaim the vault token account rent
+- `close = maker` to refund the escrow state rent to the maker
+- Custom errors and events for observability
+- A Rust integration test covering both success and cancellation paths
+
+## Next steps
+
+- Learn about [Systems](/concepts/systems) to add compile-time math safety to your swap logic
+- Explore [Zero-copy layouts](/concepts/runtimes-and-layouts) if you want to reduce the escrow's account size and deserialization cost
+- Read the [Token programs](/guides/tokens) guide for Token-2022 extension support
+- See the [Launchpad tutorial](/tutorials/build-a-launchpad) for a program that demonstrates AMM and token-creator logic with Pinocchio zero-copy

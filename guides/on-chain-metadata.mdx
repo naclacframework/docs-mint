@@ -106,7 +106,7 @@ naclac security upload counter --force
 naclac security upload counter --yes
 ```
 
-The CLI validates every field before uploading. URLs must use `https://`. If any value still contains the scaffold placeholder `REPLACE_ME`, the upload is rejected with the field names listed.
+The CLI validates every field before uploading. `project_url` and `logo` must use `https://`. If any value still contains the scaffold placeholder `REPLACE_ME`, the upload is rejected with the field names listed.
 
 When replacing existing on-chain content, the CLI shows a diff of changed, added, and removed fields and asks for confirmation, unless you pass `--yes`.
 

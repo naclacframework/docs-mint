@@ -41,7 +41,7 @@ Deploy all programs listed under `[programs.<cluster>]`:
 ```bash
 naclac deploy
 naclac deploy counter                   # deploy one program
-naclac deploy --no-idl                 # deploy without uploading the IDL
+naclac deploy --no-idl                  # deploy without uploading the IDL
 naclac deploy --force-idl              # rewrite the on-chain IDL even if unchanged
 naclac deploy --show-output            # stream solana-cli output
 ```
@@ -85,7 +85,6 @@ Generate a vanity program address that starts or ends with chosen characters:
 ```bash
 naclac keygen grind --starts-with NaC
 naclac keygen grind --ends-with xyz --ignore-case
-naclac keygen grind --random-address
 ```
 
 The search runs on every CPU core. Patterns are limited to six fixed characters total. The resulting keypair is written to `<address>.json` in the current folder.

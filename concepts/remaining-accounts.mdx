@@ -1,0 +1,190 @@
+---
+title: "Remaining Accounts"
+description: "How to access, validate, and use remaining accounts in Naclac handlers for batch operations and dynamic CPIs."
+sidebarTitle: "Remaining Accounts"
+---
+
+Every Naclac handler receives a `Context` object whose `remaining_accounts` field holds every account passed in the transaction but not declared in the `#[derive(Accounts)]` struct. These accounts are exposed as `UncheckedAccount` handles, so your handler decides how to validate and use them.
+
+## Accessing remaining accounts
+
+After the framework loads and validates every declared field, the tail of the account list becomes `ctx.remaining_accounts`. Its type is `&'static [AccountType]`, which is a slice of `UncheckedAccount` handles on both runtimes.
+
+```rust core/src/context.rs
+pub struct Context<T: Bumps + 'static> {
+    pub program_id: &'static Address,
+    pub accounts: &'static mut T,
+    pub remaining_accounts: &'static [AccountType],
+    pub bumps: T::BumpsStruct,
+}
+```
+
+You can iterate, index, or collect them into typed CPI handles:
+
+```rust tests/metadata/variants/src/instructions/add_assets_to_group.rs
+pub fn add_assets_to_group(ctx: Context<AddAssetsToGroup>) -> Result {
+    let items: Vec<CpiHandleMut<'_>> = ctx.remaining_accounts.iter().map(to_item).collect();
+
+    add_assets_to_group_signed(
+        ctx.accounts.mpl_core_program.to_cpi_handle(),
+        GroupRelationshipAccounts { ... },
+        &items,
+        &[],
+    )?;
+    Ok(())
+}
+```
+
+## Duplicate-mutable protection
+
+The framework protects against duplicate mutable accounts across the entire transaction, including trailing slots. If any remaining account repeats the address of a declared mutable field, the transaction is rejected with `ConstraintDuplicateMutableAccount`.
+
+```rust derive/src/accounts/loadable.rs
+fn remaining_dup_check(shared: &Shared) -> TokenStream {
+    // checks every remaining account against every declared mutable field
+}
+```
+
+This is confirmed by the dup-mut tests. Passing a declared mutable account again through `remaining_accounts` is rejected even though the extra slot was never named in the `Accounts` struct.
+
+```rust tests/dup-mut/variants/heap/tests/dup_mut_test.rs
+fn duplicate_mutable_account_via_remaining_accounts_is_rejected() {
+    // passes vault_a_pda as a declared mutable field,
+    // then appends the same address via remaining_accounts
+    // -> rejected with custom code 10025
+}
+```
+
+## Validation patterns
+
+Because remaining accounts are raw `UncheckedAccount` handles, you must validate them manually in the handler. Common checks include length, address matching, signer and writable flags, and owner verification.
+
+### Length check
+
+Require an exact number of remaining accounts before you index them:
+
+```rust examples/escrow/programs/escrow/src/instructions/refund.rs
+pub fn refund(ctx: Context<Refund>) -> Result {
+    // remaining accounts are optional extra refunds for cleanup
+    for i in (0..ctx.remaining_accounts.len()).step_by(2) {
+        let vault = ctx.remaining_accounts[i];
+        let recipient = ctx.remaining_accounts[i + 1];
+        // ...
+    }
+    Ok(())
+}
+```
+
+### Address matching
+
+Compare each remaining account against an expected address stored in state:
+
+```rust examples/Treasury/programs/treasury/src/instructions/execute.rs
+pub fn execute(ctx: Context<Execute>) -> Result {
+    let treasury = &ctx.accounts.treasury;
+    let proposal = &mut ctx.accounts.proposal;
+    // remaining_accounts hold the targets of the proposal's transfers
+    for (i, recipient) in ctx.remaining_accounts.iter().enumerate() {
+        let expected = proposal.recipients[i];
+        require!(
+            recipient.address() == expected.address,
+            TreasuryError::RecipientMismatch
+        );
+        // ...
+    }
+    Ok(())
+}
+```
+
+### Signer and rent checks
+
+Require that remaining accounts are signers or meet a lamport threshold:
+
+```rust examples/Treasury/programs/treasury/src/instructions/approve.rs
+pub fn approve(ctx: Context<Approve>) -> Result {
+    for account in ctx.remaining_accounts.iter() {
+        require!(account.is_signer(), ProgramError::MissingRequiredSignature);
+        // ...
+    }
+    Ok(())
+}
+```
+
+## Common use cases
+
+### Batch CPI operations
+
+Remaining accounts are ideal when the number of target accounts is dynamic. The metadata tests pass an arbitrary list of asset accounts through remaining accounts and map each one into a `CpiHandleMut` for a Metaplex Core CPI.
+
+```rust tests/metadata/variants/src/instructions/add_assets_to_group.rs
+let items: Vec<CpiHandleMut<'_>> = ctx.remaining_accounts.iter().map(to_item).collect();
+```
+
+### Token-2022 extension accounts
+
+Transfer hooks and other Token-2022 extensions require extra accounts that are not known at compile time. Pass them as remaining accounts and extend the CPI extra-account list.
+
+```rust tests/token/variants/heap/src/instructions/exercise_transfer_checked_with_hook.rs
+let mut extra_accounts: Vec<CpiHandle<'_>> = vec![ctx.accounts.hook_program.to_cpi_handle()];
+extra_accounts.extend(ctx.remaining_accounts.iter().map(|info| info.to_cpi_handle()));
+```
+
+### Conditional account lists
+
+Some instructions accept different shapes depending on runtime state. Use pattern matching on `ctx.remaining_accounts.len()` to handle each case.
+
+```rust examples/Treasury/programs/treasury/src/instructions/execute.rs
+match ctx.remaining_accounts.len() {
+    0 => { /* no transfers to execute */ }
+    n if n == proposal.recipients.len() => {
+        for (i, recipient) in ctx.remaining_accounts.iter().enumerate() {
+            // ...
+        }
+    }
+    _ => return Err(TreasuryError::RecipientCountMismatch.into()),
+}
+```
+
+## Client-side usage
+
+Off-chain builders append remaining accounts with `.remaining_accounts(...)`:
+
+```rust client-rs/src/builder.rs
+pub fn remaining_accounts(mut self, accounts: Vec<AccountMeta>) -> Self {
+    for meta in accounts {
+        self.accounts.push(meta);
+        self.account_names.push("remaining");
+    }
+    self
+}
+```
+
+```rust tests/dup-mut/variants/heap/tests/dup_mut_test.rs
+build_touch_pair_no_alias(&provider, PROGRAM_ID, accounts)
+    .remaining_accounts(vec![AccountMeta {
+        address: vault_a_pda,
+        is_signer: false,
+        is_writable: false,
+    }])
+    .send_and_confirm();
+```
+
+CPI generated structs also include a `remaining_accounts` field so you can forward extra accounts through nested calls.
+
+```rust examples/Treasury/artifacts/clients/rust/treasury/src/instructions/add_member.rs
+pub struct AddMemberCpiCall<'a> {
+    pub accounts: AddMemberCpiAccounts<'a>,
+    pub signer_seeds: &'a [crate::sdk_core_cpi::CpiSigner<'a, 'a>],
+    pub remaining_accounts: &'a [(crate::sdk_core_cpi::UncheckedAccount, bool, bool)],
+}
+```
+
+## Safety notes
+
+- Remaining accounts are not validated by the derive macro. Every safety check you need must be written explicitly in the handler.
+- Indexing out of bounds panics. Always check `len()` before indexing.
+- A remaining account that aliases a declared mutable field is rejected by the duplicate-mutable guard, but a remaining account that aliases another remaining account is your responsibility to detect if it matters.
+
+---
+
+Next steps: learn how to resize accounts dynamically with [Realloc](/concepts/realloc), or read about [CPI](/concepts/cpi) for cross-program invocation patterns.

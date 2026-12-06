@@ -19,15 +19,27 @@
               "index",
               "installation",
               "quickstart",
-              "project-structure"
+              "project-structure",
+              "migrating-from-anchor"
+            ]
+          },
+          {
+            "group": "Tutorials",
+            "pages": [
+              "tutorials/build-an-escrow",
+              "tutorials/build-a-launchpad"
             ]
           },
           {
             "group": "Core concepts",
             "pages": [
               "concepts/programs",
+              "concepts/instructions",
               "concepts/accounts",
               "concepts/account-constraints",
+              "concepts/optional-accounts",
+              "concepts/remaining-accounts",
+              "concepts/realloc",
               "concepts/pdas",
               "concepts/runtimes-and-layouts",
               "concepts/systems",
@@ -39,9 +51,20 @@
             ]
           },
           {
+            "group": "Zero-copy",
+            "pages": [
+              "zero-copy/account-layout",
+              "zero-copy/pod-types",
+              "zero-copy/dynamic-fields",
+              "zero-copy/safety-model"
+            ]
+          },
+          {
             "group": "Guides",
             "pages": [
               "guides/tokens",
+              "guides/associated-token-accounts",
+              "guides/token-2022-extensions",
               "guides/metadata",
               "guides/testing",
               "guides/deploying",
@@ -66,7 +89,7 @@
         ]
       },
       {
-        "tab": "CLI reference",
+        "tab": "Reference",
         "groups": [
           {
             "group": "CLI",
@@ -75,6 +98,15 @@
               "cli/commands",
               "cli/naclac-toml",
               "cli/nacvm"
+            ]
+          },
+          {
+            "group": "Language reference",
+            "pages": [
+              "reference/type-mapping",
+              "reference/account-space",
+              "reference/security",
+              "reference/verifiable-builds"
             ]
           }
         ]

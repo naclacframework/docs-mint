@@ -1,0 +1,236 @@
+---
+title: "Associated token accounts"
+description: "Create, validate, and derive associated token accounts with Naclac constraint syntax and CPI helpers."
+sidebarTitle: "Associated token accounts"
+---
+
+Naclac provides declarative constraints and type-safe CPI helpers for the SPL Associated Token Program. You can create a new associated token account (ATA) during account validation, validate an existing ATA's address and ownership, or invoke the Associated Token Program directly from your instruction body.
+
+For general token account and mint constraints, see [Token programs](/guides/tokens). This page focuses specifically on ATA patterns.
+
+<Note>
+  Token types and the associated-token helpers require the `token` feature on `naclac-lang`:
+
+  ```toml
+  [dependencies]
+  naclac-lang = { version = "0.1.0", features = ["token"] }
+  ```
+
+  ATA support is always included when the `token` feature is active.
+</Note>
+
+## Declarative ATA creation with `init`
+
+Use `associated_token::mint` and `associated_token::authority` inside an `#[account(init, ...)]` constraint to have the Associated Token Program create the ATA via CPI before your instruction handler runs. The target field must be `UncheckedAccount` because the SPL program creates it, not Naclac.
+
+```rust tests/token/variants/pin/src/instructions/create_ata.rs
+#[derive(Accounts)]
+pub struct CreateAssociatedTokenAccount {
+    #[account(mut)]
+    pub payer: Signer,
+
+    pub owner: UncheckedAccount,
+    pub mint: Account<Mint>,
+
+    #[account(
+        init,
+        payer = payer,
+        associated_token::mint = mint,
+        associated_token::authority = owner,
+    )]
+    pub associated_token: UncheckedAccount,
+
+    pub system_program: Program<System>,
+    pub token_program: Program<Token>,
+    pub associated_token_program: Program<AssociatedToken>,
+}
+
+pub fn create_ata(_ctx: Context<CreateAssociatedTokenAccount>) -> Result {
+    Ok(())
+}
+```
+
+Required accounts for the creation CPI are supplied automatically: `payer`, the ATA itself, `authority`, `mint`, `system_program`, `token_program`, and `associated_token_program`.
+
+## Idempotent creation with `init_if_needed`
+
+When the ATA may already exist (for example, a user's token account for a popular mint), use `init_if_needed` instead of `init`. The Associated Token Program's `CreateIdempotent` instruction succeeds whether the account exists or not. Mark the field `mut` so Naclac can write to it when it is created.
+
+```rust tests/token/variants/pin/src/instructions/create_ata_idempotent.rs
+#[derive(Accounts)]
+pub struct CreateAssociatedTokenAccountIdempotent {
+    #[account(mut)]
+    pub payer: Signer,
+
+    pub owner: UncheckedAccount,
+    pub mint: Account<Mint>,
+
+    #[account(
+        mut,
+        init_if_needed,
+        payer = payer,
+        associated_token::mint = mint,
+        associated_token::authority = owner,
+    )]
+    pub associated_token: UncheckedAccount,
+
+    pub system_program: Program<System>,
+    pub token_program: Program<Token>,
+    pub associated_token_program: Program<AssociatedToken>,
+}
+
+pub fn create_ata_idempotent(_ctx: Context<CreateAssociatedTokenAccountIdempotent>) -> Result {
+    Ok(())
+}
+```
+
+<Note>
+  `init_if_needed` also works with `mint::` constraints for mint accounts that may already exist. See the token tests for `create_mint2022_init_if_needed.rs`.
+</Note>
+
+## Validating an existing ATA
+
+When an ATA is passed in as an existing account, you can validate its mint, authority, and canonical address with `associated_token::` constraints. Omit `init` or `init_if_needed` and use `associated_token::bump` when the client computes the bump.
+
+```rust tests/token/variants/heap/src/instructions/check_ata_constraints.rs
+#[derive(Accounts)]
+#[instruction(ata_bump: u8)]
+pub struct CheckAtaConstraints {
+    pub mint: Account<Mint>,
+    pub owner: UncheckedAccount,
+
+    #[account(
+        associated_token::mint = mint,
+        associated_token::authority = owner,
+        associated_token::bump = ata_bump,
+    )]
+    pub associated_token: Account<TokenAccount>,
+
+    pub token_program: Program<Token>,
+}
+```
+
+The constraint verifies that the account's stored mint and owner match, that its owner is the token program, and that its address is the canonical ATA for the given `(authority, token_program, mint)` tuple at the supplied bump. If you omit `associated_token::bump`, Naclac searches for the correct bump automatically.
+
+## Naming the token program
+
+By default, the `associated_token` constraint infers the token program from the first `Program<Token>` or `Program<Token2022>` field in the struct. When you need a different token program (for example, Token-2022), name it explicitly:
+
+```rust
+#[account(
+    init,
+    payer = payer,
+    associated_token::mint = mint,
+    associated_token::authority = owner,
+    associated_token::token_program = token_program,
+)]
+pub associated_token: UncheckedAccount,
+
+pub token_program: Program<Token2022>,
+```
+
+## Manual ATA CPIs
+
+If you prefer to create the ATA inside your handler body rather than through constraints, use the `AssociatedTokenCpi` trait on `Program<AssociatedToken>`.
+
+```rust
+ctx.accounts
+    .associated_token_program
+    .create_idempotent(CreateAtaAccounts {
+        payer: &mut ctx.accounts.payer,
+        associated_token: &mut ctx.accounts.associated_token,
+        authority: &ctx.accounts.owner,
+        mint: &ctx.accounts.mint,
+        system_program: &ctx.accounts.system_program,
+        token_program: &ctx.accounts.token_program,
+    })?;
+```
+
+Available methods on `Program<AssociatedToken>` include:
+
+| Method | Behavior |
+| --- | --- |
+| `create` | Standard `Create`; fails if the ATA already exists. |
+| `create_signed` | Same as `create`, with signer seeds for a PDA payer. |
+| `create_idempotent` | `CreateIdempotent`; no-op if the ATA already exists. |
+| `create_idempotent_signed` | Idempotent creation with signer seeds. |
+
+There is also a low-level `create_idempotent_with_extra_accounts_signed` for cases where a preceding raw lamport mutation touched the payer and the debit-side account must be passed through as an extra account to keep Solana's runtime bookkeeping consistent.
+
+## Client-side ATA derivation
+
+The Rust client crate (`naclac-client`) includes ATA helpers for off-chain code. Derive the canonical address with `Address::find_program_address` using the Associated Token Program ID and the seeds `[owner, token_program, mint]`.
+
+```rust client-rs/src/utils.rs
+pub fn create_associated_token_account_instruction(
+    funding: &Address,
+    owner: &Address,
+    mint: &Address,
+    token_program_id: &Address,
+) -> Instruction {
+    let (associated_account, _bump) = Address::find_program_address(
+        &[owner.as_ref(), token_program_id.as_ref(), mint.as_ref()],
+        &ASSOCIATED_TOKEN_PROGRAM_ID,
+    );
+    Instruction {
+        program_id: ASSOCIATED_TOKEN_PROGRAM_ID,
+        accounts: vec![
+            solana_instruction::AccountMeta::new(*funding, true),
+            solana_instruction::AccountMeta::new(associated_account, false),
+            solana_instruction::AccountMeta::new_readonly(*owner, false),
+            solana_instruction::AccountMeta::new_readonly(*mint, false),
+            solana_instruction::AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
+            solana_instruction::AccountMeta::new_readonly(*token_program_id, false),
+        ],
+        data: vec![0],
+    }
+}
+```
+
+For convenience, `naclac_client::create_ata_with_program` sends the full transaction and returns the derived ATA address.
+
+## Common patterns
+
+### Creating a user's ATA inside an escrow handler
+
+A typical pattern is to validate or idempotently create a recipient's ATA when the user might not have one yet. The `escrow` example validates existing token accounts during its `take` instruction:
+
+```rust examples/escrow/programs/escrow/src/instructions/take.rs
+#[account(
+    mut,
+    token::mint = mint_a,
+    token::authority = escrow_state,
+)]
+pub vault_token_account: Account<TokenAccount>,
+
+#[account(
+    mut,
+    token::mint = mint_a,
+    token::authority = taker,
+)]
+pub taker_token_account_a: Account<TokenAccount>,
+```
+
+The `launchpad` example shows an explicit ATA `init` constraint when the payer token account is created in the same instruction as its mint:
+
+### Launching a token and creating the payer's ATA in one instruction
+
+The `launchpad` example creates a mint and the payer's associated token account in the same `#[derive(Accounts)]` struct:
+
+```rust examples/launchpad/launchpad/programs/token_creator/src/instructions/launch_token.rs
+#[account(
+    init,
+    payer = payer,
+    associated_token::mint = mint,
+    associated_token::authority = payer,
+    associated_token::token_program = token_program,
+)]
+pub payer_token_account: UncheckedAccount,
+```
+
+Because the mint is created earlier in the same instruction, nobody can front-run the ATA creation.
+
+## Next steps
+
+- Review the full token constraint reference in [Token programs](/guides/tokens)
+- Learn about [Token-2022 extensions](/guides/token-2022-extensions) for advanced mint behaviors

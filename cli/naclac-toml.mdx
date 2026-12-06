@@ -77,13 +77,13 @@ Optional. When present, the workspace builds against a local checkout of the fra
 | --- | --- | --- |
 | `path` | string | Path to the framework root, relative to the workspace root |
 
-The path is validated to contain `lang/Cargo.toml` and `client-rs/Cargo.toml`.
+The path is validated to contain `lang/Cargo.toml` and `client-rs/Cargo.toml` inside it.
 
 ### [provider]
 
 | Key | Type | Description |
 | --- | --- | --- |
-| `cluster` | string | Target cluster: `localnet`, `devnet`, `testnet`, `mainnet`, or an `http(s)://` RPC URL |
+| `cluster` | string | Target cluster: `localnet`, `devnet`, `testnet`, `mainnet` (or `mainnet-beta`), or an `http(s)://` RPC URL |
 | `wallet` | string | Path to the signing keypair file; leading `~/` is expanded to the home directory |
 
 ### [scripts]
@@ -112,7 +112,7 @@ Without this section, naclac uses the newest cached accepted version (`v1.58` or
 The CLI validates `Naclac.toml` eagerly:
 
 - A missing `[provider] cluster` or `wallet` is a fatal error with an example value.
-- A `cluster` that is not a known name and does not start with `http://` or `https://` is rejected.
+- A `cluster` that is not a known name (`localnet`, `devnet`, `testnet`, `mainnet`, `mainnet-beta`) and does not start with `http://` or `https://` is rejected.
 - An empty script string is rejected.
 - A non-string value where a string is expected is rejected.
 - If `[framework] path` is given but the folder is not a valid framework checkout, the error names the missing files.

@@ -1,0 +1,152 @@
+---
+title: "Verifiable builds"
+description: "How to build and verify deterministic Naclac programs so users can confirm a deployed program matches its source."
+sidebarTitle: "Verifiable builds"
+---
+
+A verifiable build produces the same `.so` binary every time it runs from the same source tree. When a build is verifiable, anyone can compare the hash of the deployed on-chain program against the hash of a locally rebuilt binary and confirm they match. Naclac automates this with Docker, `cargo build-sbf`, and the `naclac verify` command.
+
+## How verification works
+
+`naclac verify` performs three steps:
+
+1. Rebuilds the program deterministically in a Docker container using the official `ellipsislabs/solana:latest` image.
+2. Computes the SHA-256 hash of the local `.so`.
+3. Fetches the on-chain bytecode with `solana program dump`, truncates it to the local length (to account for deploy padding), and compares the two hashes.
+
+If the hashes match, the deployed program matches the source in your workspace.
+
+## Requirements
+
+Before running verify, make sure the following are installed and running:
+
+- Docker (daemon must be running)
+- `solana` CLI (for `solana program dump`)
+- `cargo build-sbf` (provided by the Solana CLI tools)
+- The program must already be built and listed in `Naclac.toml`
+
+## Verify a deployed program
+
+Run the verify command from your workspace root:
+
+```bash
+naclac verify my_program
+```
+
+The command:
+
+- Reads the program ID from `[programs.<cluster>]` in `Naclac.toml`
+- Mounts the workspace parent directory into the Docker container at `/workspace`
+- Runs `cargo build-sbf` inside the container
+- Compares the resulting `.so` hash with the on-chain dump via the cluster configured in `Naclac.toml`
+
+If the hashes match, you see:
+
+```text
+Verification succeeded · on-chain matches local build (12.3s)
+```
+
+If they diverge, the command exits with an error showing both hashes so you can investigate.
+
+### What happens during the Docker build
+
+The Docker container uses `ellipsislabs/solana:latest` as its image. Naclac moves the host's `Cargo.lock` aside before the build and restores it afterward, because the image's `cargo` cannot read the host lockfile format (`cli/src/commands/verify.rs`). If a previous verify run was interrupted, the backup `Cargo.lock.naclac-bak` may still exist; the command warns you to move it back before retrying.
+
+```rust cli/src/commands/verify.rs
+if has_lock {
+    fs::rename(&lock_path, &backup_path).unwrap_or_else(|e| { ... });
+}
+// ... Docker build ...
+if has_lock {
+    fs::rename(&backup_path, &lock_path).unwrap_or_else(|e| { ... });
+}
+```
+
+### Deploy padding
+
+Solana deploys pad `.so` bytecodes with trailing zeros to support future reallocs. The verify command only compares bytes up to the length of the local build, so padding never causes a false mismatch:
+
+```rust cli/src/commands/verify.rs
+let comparable_length = std::cmp::min(onchain_bytes.len(), local_bytes.len());
+let on_chain_hash = hex::encode(Sha256::digest(&onchain_bytes[..comparable_length]));
+```
+
+## Build deterministically without verifying
+
+If you want a repeatable build for release artifacts but do not need an on-chain comparison, you can run the same Docker build manually:
+
+```bash
+docker run --rm -v "$(pwd)/..:/workspace" -w "/workspace/$(basename $(pwd))" \
+  ellipsislabs/solana:latest cargo build-sbf
+```
+
+Naclac's `naclac build` command runs `cargo build-sbf` on the host toolchain and does not guarantee determinism across different Rust or platform-tools versions. Use `naclac verify` or the Docker command above when you need reproducible output.
+
+## Day-to-day builds versus release builds
+
+| Scenario | Command | Deterministic? |
+| --- | --- | --- |
+| Local development | `naclac build` | No |
+| CI test runs | `naclac build` | No |
+| Release or audit artifact | Docker `cargo build-sbf` with pinned image | Yes |
+| On-chain verification | `naclac verify` | Yes |
+
+## Pin the platform-tools version
+
+`naclac build` resolves the Solana platform-tools version automatically: it uses the newest accepted version already cached locally, or downloads it if none is present. For reproducible CI builds, pin the version in `Naclac.toml`:
+
+```toml
+[build]
+platform_tools_version = "v1.58"
+arch = "v3"
+```
+
+This is passed as `--tools-version` and `--arch` to every `cargo build-sbf` invocation (`cli/src/commands/build.rs`). The verify command uses the same Docker image regardless of this setting, but pinning the host build ensures your own artifacts stay consistent.
+
+## Verify as part of deployment
+
+Some teams run `naclac verify` immediately after `naclac deploy` as a post-deploy check. Add it to your CI workflow after the deploy step:
+
+```bash
+naclac deploy my_program
+naclac verify my_program
+```
+
+If verify fails, the deployed binary does not match your source. Investigate before announcing the deployment.
+
+## Troubleshooting
+
+### Docker is not running
+
+The verify command checks `docker --version` before starting. If Docker is unavailable, it exits with:
+
+```text
+Docker is not running or missing from PATH -- naclac needs Docker for deterministic verify builds.
+```
+
+Install Docker and ensure the daemon is running.
+
+### Program not listed in Naclac.toml
+
+Verify requires the program to be listed under `[programs.<cluster>]`. If it is missing, the command exits with:
+
+```text
+<program_id> is not listed in [programs.<cluster>], so its compiled program cannot be found.
+```
+
+### Backup lockfile left behind
+
+If a prior verify run was killed, `Cargo.lock.naclac-bak` may remain. The command warns:
+
+```text
+Cargo.lock.naclac-bak exists from an earlier verify that did not finish; it is your original Cargo.lock.
+Move it back to Cargo.lock, then run verify again.
+```
+
+Follow the instruction and retry.
+
+## Next steps
+
+- Read the full deployment guide at [Deploying and upgrading programs](/guides/deploying)
+- Publish security metadata with [naclac security upload](/guides/on-chain-metadata)
+- Review the CLI command reference at [Commands](/cli/commands)

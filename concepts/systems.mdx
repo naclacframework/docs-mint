@@ -71,17 +71,16 @@ Every `+`, `-`, `*`, `/`, `%` and compound assignment operator (`+=`, `-=`, `*=`
 a = b + c;
 
 // After
-counter.count = (counter.count)
-    .checked_add(1)
+a = (b)
+    .checked_add(c)
     .ok_or(naclac_lang::prelude::NaclacError::ArithmeticOverflow)?;
 ```
 
 Because the rewrite injects `?`, the function must return `Result<T>`. If it does not, the macro emits a compile error:
 
 ```text
-counter.count = (counter.count)
-    .checked_add(1)
-    .ok_or(naclac_lang::prelude::NaclacError::ArithmeticOverflow)?;
+Naclac Error: a #[system] function must return `Result<T>`, as safe math injects `?`.
+Change the return type, or use `#[system(no_rewrite)]`.
 ```
 
 Use `#[system(no_rewrite)]` to disable math rewriting while still running the float ban and literal checks.
@@ -175,8 +174,8 @@ Arguments can be combined:
 
 When you provide `invariant = "expr"`, the macro generates a hidden `proptest` module that calls the function with random inputs and asserts the invariant. The expression must be a boolean Rust expression using `result` and the function's parameters.
 
-```rust
-#[system(invariant = "result <= pool_y")]
+```rust examples/launchpad/launchpad/programs/amm/src/systems/math.rs
+#[system(error = "crate::errors::AmmError::Overflow")]
 pub fn process_swap_output(x: u64, y: u64, amount_in: u64, fee_bps: u64) -> Result<u64> {
     let amount_in_after_fee =
         mul_div_floor(amount_in, FEE_DENOMINATOR - fee_bps, FEE_DENOMINATOR)?;
@@ -190,7 +189,7 @@ The generated module is wrapped in `#[cfg(test)]` and uses `proptest::proptest!`
 
 Adding `kani` generates a `#[cfg(kani)]` proof harness that calls `kani::any()` for every parameter and invokes the system function. You can run it with `cargo kani`.
 
-```rust
+```rust examples/counter/programs/counter/src/systems/math.rs
 #[system(kani)]
 pub fn process_increment(counter: &mut Counter) -> Result<u64> {
     counter.count += 1;
@@ -218,7 +217,7 @@ mod __naclac_kani_process_increment {
 Before rewriting, the macro counts every arithmetic operation and appends a doc comment to the function with an estimated worst-case Compute Unit cost:
 
 ```text
-[naclac::system] 'mul_div_floor' — estimated arithmetic cost: ~16 CU (2× mul, 1× div).
+[naclac::system] 'mul_div_floor' -- estimated arithmetic cost: ~16 CU (2x mul, 1x div).
 Weights: add/sub=1 CU, mul=5 CU, div/rem=10 CU.
 ```
 

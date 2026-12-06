@@ -19,12 +19,12 @@ test-node = "./node_modules/.bin/ts-mocha -p ./tsconfig.json --timeout 1000000 \
 Run them with the CLI:
 
 ```bash
-naclac test -r          # Rust tests (default)
-naclac test -n          # Node / TypeScript tests
+naclac test -r           # Rust tests (default)
+naclac test -n           # Node / TypeScript tests
 naclac test -r --show-output
-naclac test -r counter_test  # run a specific test file
-naclac test -r -p counter    # run tests for one program
-naclac test -a          # build and deploy before running tests
+naclac test -r counter_test   # run a specific test file
+naclac test -r -p counter     # run tests for one program
+naclac test -a           # build and deploy before running tests
 ```
 
 `-a` is useful for integration tests that need the latest program binary on chain.
@@ -37,9 +37,12 @@ Rust integration tests use the generated Rust client (`naclac-client` crate) and
 use {
     counter_client::{
         get_counter_account_pda,
-        instructions::{build_initialize, build_increment, IncrementAccounts, InitializeAccounts},
+        instructions::{
+            build_decrement, build_increment, build_initialize,
+            DecrementAccounts, IncrementAccounts, InitializeAccounts,
+        },
         state::{fetch_counter, Counter},
-        types::{CounterIncremented, PROGRAM_ID},
+        types::{CounterDecremented, CounterIncremented, PROGRAM_ID},
     },
     naclac_client::*,
 };
@@ -53,19 +56,32 @@ fn test_counter_integration() {
     let program_id = PROGRAM_ID;
     let (counter_pda, _bump) = get_counter_account_pda(&program_id);
 
-    build_initialize(
-        &provider,
-        program_id,
-        InitializeAccounts {
-            payer: provider.payer.address(),
-            counter_account: counter_pda,
-            system_program: Address::default(),
-        },
-    )
-    .log()
-    .send_and_confirm()
-    .unwrap();
+    // Initialize (skip if already present)
+    let mut already_initialized = false;
+    let mut start_count = 0u64;
+    if let Ok(account) = provider.get_account(&counter_pda) {
+        if account.data.len() >= 16 {
+            let data = &account.data[8..];
+            start_count = u64::from_le_bytes(data[0..8].try_into().unwrap());
+            already_initialized = true;
+        }
+    }
+    if !already_initialized {
+        build_initialize(
+            &provider,
+            program_id,
+            InitializeAccounts {
+                payer: provider.payer.address(),
+                counter_account: counter_pda,
+                system_program: Address::default(),
+            },
+        )
+        .log()
+        .send_and_confirm()
+        .unwrap();
+    }
 
+    // Increment
     let tx_meta = build_increment(
         &provider,
         program_id,
@@ -78,13 +94,34 @@ fn test_counter_integration() {
     .send_and_confirm()
     .unwrap();
 
-    let counter_state: Counter = fetch_counter(&provider, &counter_pda)
+    let counter_state_after: Counter = fetch_counter(&provider, &counter_pda)
         .expect("Failed to fetch incremented counter account");
-    assert_eq!(counter_state.count, 1);
+    assert_eq!(counter_state_after.count, start_count + 1);
 
     let captured_events: Vec<CounterIncremented> = tx_meta.parse_events_zero_copy()
         .expect("Failed to parse events");
     assert!(!captured_events.is_empty());
+
+    // Decrement
+    let tx_meta_dec = build_decrement(
+        &provider,
+        program_id,
+        DecrementAccounts {
+            authority: provider.payer.address(),
+            counter_account: counter_pda,
+        },
+    )
+    .log()
+    .send_and_confirm()
+    .unwrap();
+
+    let counter_state_dec: Counter = fetch_counter(&provider, &counter_pda)
+        .expect("Failed to fetch decremented counter account");
+    assert_eq!(counter_state_dec.count, start_count);
+
+    let dec_events: Vec<CounterDecremented> = tx_meta_dec.parse_events_zero_copy()
+        .expect("Failed to parse events");
+    assert!(!dec_events.is_empty());
 }
 ```
 
@@ -123,12 +160,21 @@ describe("Naclac Counter Test Suite (Kit)", () => {
     [counterPda] = await client.getCounterAccountPda({});
   });
 
-  it("initializes and increments", async () => {
-    await client
-      .initialize({})
-      .accounts({ payer: payer.address, counterAccount: counterPda })
-      .rpc()
-      .catch(naclac.logError);
+  it("1. Setup & Initialize Counter", async () => {
+    try {
+      await client.fetchCounter(counterPda);
+    } catch (e) {
+      await client
+        .initialize({})
+        .accounts({ payer: payer.address, counterAccount: counterPda })
+        .rpc()
+        .catch(naclac.logError);
+    }
+  });
+
+  it("2. Increment and Verify Event", async () => {
+    const stateBefore = await client.fetchCounter(counterPda);
+    const startCount = Number(stateBefore.data.count);
 
     const txResult = await client
       .increment({})
@@ -137,9 +183,30 @@ describe("Naclac Counter Test Suite (Kit)", () => {
       .catch(naclac.logError);
 
     const stateAfter = await client.fetchCounter(counterPda);
-    console.log(`New Count: ${stateAfter.data.count}`);
+    if (Number(stateAfter.data.count) !== startCount + 1) {
+      throw new Error("Count did not increment correctly");
+    }
 
     const capturedEvents = await client.parseCounterIncrementedEventsFromTransaction(txResult!);
+    if (capturedEvents.length === 0) throw new Error("Event was not captured!");
+  });
+
+  it("3. Decrement and Verify Event", async () => {
+    const stateBefore = await client.fetchCounter(counterPda);
+    const startCount = Number(stateBefore.data.count);
+
+    const txResult = await client
+      .decrement({})
+      .accounts({ authority: payer.address, counterAccount: counterPda })
+      .rpc()
+      .catch(naclac.logError);
+
+    const stateAfter = await client.fetchCounter(counterPda);
+    if (Number(stateAfter.data.count) !== startCount - 1) {
+      throw new Error("Count did not decrement correctly");
+    }
+
+    const capturedEvents = await client.parseCounterDecrementedEventsFromTransaction(txResult!);
     if (capturedEvents.length === 0) throw new Error("Event was not captured!");
   });
 });
@@ -162,14 +229,56 @@ describe("Naclac Counter Test Suite (Legacy)", () => {
     [counterPda] = await client.getCounterAccountPda({});
   });
 
-  it("increments and verifies an event", async () => {
+  it("1. Setup & Initialize Counter", async () => {
+    try {
+      await client.fetchCounter(counterPda);
+    } catch (e) {
+      await client
+        .initialize({})
+        .accounts({ payer: payer.publicKey, counterAccount: counterPda })
+        .rpc()
+        .catch(naclac.logError);
+    }
+  });
+
+  it("2. Increment and Verify Event", async () => {
+    const stateBefore = await client.fetchCounter(counterPda);
+    const startCount = Number(stateBefore.count);
+
     const txResult = await client
       .increment({})
       .accounts({ authority: payer.publicKey, counterAccount: counterPda })
       .rpc()
       .catch(naclac.logError);
 
+    const stateAfter = await client.fetchCounter(counterPda);
+    if (Number(stateAfter.count) !== startCount + 1) {
+      throw new Error("Count did not increment correctly");
+    }
+
     const capturedEvents = await client.parseCounterIncrementedEventsFromTransaction({
+      logs: txResult!.logs,
+      innerInstructions: txResult!.innerInstructions,
+    });
+    if (capturedEvents.length === 0) throw new Error("Event was not captured!");
+  });
+
+  it("3. Decrement and Verify Event", async () => {
+    const stateBefore = await client.fetchCounter(counterPda);
+    const startCount = Number(stateBefore.count);
+
+    const txResult = await client
+      .decrement({})
+      .accounts({ authority: payer.publicKey, counterAccount: counterPda })
+      .rpc()
+      .catch(naclac.logError);
+
+    const stateAfter = await client.fetchCounter(counterPda);
+    if (Number(stateAfter.count) !== startCount - 1) {
+      throw new Error("Count did not decrement correctly");
+    }
+
+    const capturedEvents = await client.parseCounterDecrementedEventsFromTransaction({
       logs: txResult!.logs,
       innerInstructions: txResult!.innerInstructions,
     });

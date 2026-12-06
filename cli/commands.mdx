@@ -24,6 +24,10 @@ naclac init <name> [options]
 | `--no-git` | Skip initializing a git repository |
 | `--framework-path <path>` | Build against a local framework checkout |
 | `--empty` | Create the program with no example code |
+| `--starts-with <chars>` | Grind a vanity address starting with these characters |
+| `--ends-with <chars>` | Grind a vanity address ending with these characters |
+| `--ignore-case` | Match vanity pattern ignoring case |
+| `--random-address` | Use a random address instead of grinding a vanity one |
 
 ## add
 
@@ -39,6 +43,10 @@ naclac add <name> [options]
 | `-m, --mode <mode>` | Account data layout: `bytemuck`, `wincode`, or `borsh` |
 | `--ts <framework>` | TypeScript SDK framework: `kit` or `legacy` |
 | `--empty` | Create the program with no example code |
+| `--starts-with <chars>` | Grind a vanity address starting with these characters |
+| `--ends-with <chars>` | Grind a vanity address ending with these characters |
+| `--ignore-case` | Match vanity pattern ignoring case |
+| `--random-address` | Use a random address instead of grinding a vanity one |
 
 ## build
 
@@ -57,20 +65,20 @@ naclac build [program] [options] [-- <extra_args>]
 
 ## generate
 
-Regenerate the IDL and/or client SDK(s) from source. Bare `naclac generate` does both.
+Regenerate the IDL and/or client SDK(s) from source. Bare `naclac generate` does both (IDL, then Rust + TypeScript clients).
 
 ```bash
-naclac generate [program] [options] [action]
+naclac generate [program] [options] [idl|client]
 ```
 
 | Flag | Description |
 | --- | --- |
 | `-p, --program <program>` | Program to generate for; repeat for several |
-| `--show-output` | Stream cargo output for IDL compilation |
+| `--show-output` | Stream cargo output for IDL compilation (global flag, accepted before or after the subcommand) |
 
 ### generate idl
 
-Regenerate only the IDL JSON.
+Regenerate only the IDL JSON. No `cargo build-sbf` is run.
 
 ```bash
 naclac generate idl
@@ -78,7 +86,7 @@ naclac generate idl
 
 ### generate client
 
-Regenerate client SDKs from the existing IDL.
+Regenerate client SDKs from the existing IDL JSON on disk.
 
 ```bash
 naclac generate client [--rust] [--typescript]
@@ -104,7 +112,7 @@ naclac deploy [program] [options]
 | `-p, --program <program>` | Program to deploy; repeat for several |
 | `--no-idl` | Deploy only; do not upload or update the IDL |
 | `--force-idl` | Write the IDL even when the account already holds exactly it |
-| `--show-output` | Show the deploy tool's own output |
+| `--show-output` | Show the deploy tool's own output instead of summarized spinner |
 
 ## test
 
@@ -116,11 +124,11 @@ naclac test [file] [options]
 
 | Flag | Description |
 | --- | --- |
-| `-p, --program <program>` | Program to run Rust tests for; repeat for several |
+| `-p, --program <program>` | Program to run Rust tests for; repeat for several (ignored for Node tests) |
 | `-r, --rust` | Run the Rust test suite (default) |
 | `-n, --node` | Run the Node (TypeScript) test suite |
 | `-a, --all` | Build and deploy programs before running tests |
-| `--show-output` | Stream runner output directly |
+| `--show-output` | Stream runner output directly instead of summarized spinner |
 
 ## account
 
@@ -165,11 +173,17 @@ naclac upgrade [program] [options]
 | `-b, --buffer <address>` | Upgrade from this already written buffer account |
 | `--no-idl` | Upgrade only; do not update IDLs |
 | `--force-idl` | Write each IDL even when the account already holds exactly it |
-| `--show-output` | Show the upgrade tool's own output |
+| `--show-output` | Show the upgrade tool's own output instead of summarized spinner |
 
 ## idl
 
 Manage a program's on-chain IDL metadata via Solana's Program Metadata Program.
+
+```bash
+naclac idl [upload|set-immutable|close|trim|set-authority|fetch] [program] [options]
+```
+
+All `idl` subcommands accept the global `--show-output` flag.
 
 ### idl upload
 
@@ -183,6 +197,7 @@ naclac idl upload [program] [options]
 | --- | --- |
 | `-p, --program <program>` | Program; repeat for several |
 | `--force` | Write the IDL even when the account already holds exactly it |
+| `--show-output` | List every transaction with its signature instead of one summary line |
 
 ### idl set-immutable
 
@@ -196,6 +211,7 @@ naclac idl set-immutable [program] [options]
 | --- | --- |
 | `-p, --program <program>` | Program; repeat for several |
 | `--yes` | Skip the confirmation prompt |
+| `--show-output` | List every transaction with its signature instead of one summary line |
 
 ### idl close
 
@@ -210,6 +226,7 @@ naclac idl close [program] [options]
 | `-p, --program <program>` | Program; repeat for several |
 | `-d, --destination <address>` | Where the reclaimed rent goes (defaults to your wallet) |
 | `--yes` | Skip the confirmation prompt |
+| `--show-output` | List every transaction with its signature instead of one summary line |
 
 ### idl trim
 
@@ -223,6 +240,7 @@ naclac idl trim [program] [options]
 | --- | --- |
 | `-p, --program <program>` | Program; repeat for several |
 | `-d, --destination <address>` | Where the reclaimed rent goes (defaults to your wallet) |
+| `--show-output` | List every transaction with its signature instead of one summary line |
 
 ### idl set-authority
 
@@ -237,6 +255,7 @@ naclac idl set-authority [program] [options]
 | `-p, --program <program>` | Program; repeat for several |
 | `-n, --new-authority <address>` | The new authority's pubkey |
 | `--remove` | Remove the authority entirely |
+| `--show-output` | List every transaction with its signature instead of one summary line |
 
 ### idl fetch
 
@@ -253,6 +272,7 @@ naclac idl fetch [program] [options]
 | `--dir <path>` | Existing folder to write into (default: `artifacts/onchain-idl`) |
 | `--stdout` | Print the IDL instead of writing a file |
 | `--raw` | Keep the IDL in its on-chain form |
+| `--show-output` | List every transaction with its signature instead of one summary line |
 
 ## security
 
@@ -269,10 +289,11 @@ naclac security upload [program] [options]
 | `-p, --program <program>` | Program; repeat for several |
 | `--force` | Write the file even when the account already holds exactly it |
 | `--yes` | Replace existing on-chain content without asking |
+| `--show-output` | List every transaction with its signature instead of one summary line (global flag) |
 
 ## verify
 
-Verify the determinism of the local codebase against an on-chain program.
+Verify the determinism of the local codebase against an on-chain program. Requires Docker.
 
 ```bash
 naclac verify [program] [options]
@@ -292,22 +313,6 @@ naclac doctor
 
 Checks for `cargo-build-sbf`, `rustc`, `solana`, `node`, and `pnpm`.
 
-## clean
-
-Remove build output.
-
-```bash
-naclac clean [program] [options]
-```
-
-| Flag | Description |
-| --- | --- |
-| `-p, --program <program>` | Program to clean; repeat for several |
-| `--hard` | Run `cargo clean` for the whole target directory |
-| `--show-output` | Stream cargo's own output |
-
-`--hard` conflicts with selecting individual programs.
-
 ## airdrop
 
 Airdrop SOL to the current wallet configured in `Naclac.toml`.
@@ -316,7 +321,23 @@ Airdrop SOL to the current wallet configured in `Naclac.toml`.
 naclac airdrop [amount]
 ```
 
-The default amount is `1.0` SOL.
+The default amount is `1.0` SOL. Only works on `localnet` and `devnet`.
+
+## clean
+
+Remove build output. Dependencies stay cached.
+
+```bash
+naclac clean [program] [options]
+```
+
+| Flag | Description |
+| --- | --- |
+| `-p, --program <program>` | Program to clean; repeat for several |
+| `--hard` | Run `cargo clean` for the whole target directory (conflicts with selecting programs) |
+| `--show-output` | Stream cargo's own output instead of summarized spinner |
+
+`--hard` refuses to run when the cargo target directory contains the `artifacts/` folder (which holds program keypairs).
 
 ## logs
 
@@ -341,13 +362,15 @@ naclac expand [program] [options]
 
 | Flag | Description |
 | --- | --- |
-| `-p, --program <program>` | Program to expand |
+| `-p, --program <program>` | Program to expand; repeat for several |
 | `-f, --features <features>` | Additional cargo features |
-| `-o, --output <path>` | File to write the expanded code to |
+| `-o, --output <path>` | File to write the expanded code to (default: `programs/<name>/<name>.rs`) |
+
+`-o` can only be used when expanding a single program.
 
 ## profile
 
-Profile compute unit usage of the program in real-time.
+Profile compute unit usage of each program by running its Rust tests.
 
 ```bash
 naclac profile [program] [options]
@@ -370,6 +393,6 @@ naclac check [program] [options]
 | --- | --- |
 | `-p, --program <program>` | Program to check; repeat for several |
 | `-f, --features <features>` | Additional cargo features |
-| `--test` | Lint the tests instead of the program |
+| `--test` | Lint the tests instead of the program (run `naclac build` first so the generated client exists) |
 | `--deny-warnings` | Fail on any clippy warning |
-| `--show-output` | Stream cargo's own compilation output |
+| `--show-output` | Stream cargo's own compilation output instead of summarized spinner |

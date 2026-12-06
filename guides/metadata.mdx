@@ -4,7 +4,16 @@ description: "Use Naclac's metadata feature to create and manage Metaplex Core a
 sidebarTitle: "Metaplex Core NFTs"
 ---
 
-Naclac's `metadata` feature lets you interact with the Metaplex Core program through type-safe CPI wrappers. Enable it by depending on `naclac-lang` with the `metadata` feature. The crate works under both the `solana` and `pinocchio` runtimes.
+Naclac's `metadata` feature lets you interact with the Metaplex Core program through type-safe CPI wrappers. The crate works under both the `solana` and `pinocchio` runtimes.
+
+<Note>
+  Enable Metaplex Core support by adding the `metadata` feature to `naclac-lang` in your program's `Cargo.toml`:
+
+  ```toml Cargo.toml
+  [dependencies]
+  naclac-lang = { version = "0.1.0", features = ["metadata"] }
+  ```
+</Note>
 
 ```rust
 use naclac_lang::prelude::*;

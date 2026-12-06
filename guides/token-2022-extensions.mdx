@@ -1,0 +1,370 @@
+---
+title: "Token-2022 extensions"
+description: "Configure and interact with SPL Token-2022 extensions using Naclac CPI helpers and account constraints."
+sidebarTitle: "Token-2022 extensions"
+---
+
+Token-2022 adds optional behaviors to mints and token accounts through a Type-Length-Value (TLV) extension region appended after the base SPL layout. Naclac exposes every extension as a `Pod`/`Zeroable` type with CPI helpers for initialization and ongoing actions. You can read extensions off `InterfaceAccount<Mint>` or `InterfaceAccount<TokenAccount>` and invoke the full set of Token-2022 instructions from either the Solana or Pinocchio runtime.
+
+For basic token constraints and CPIs, see [Token programs](/guides/tokens). This page covers extension-specific types and instructions only.
+
+<Note>
+  All token types and CPI helpers require the `token` feature on `naclac-lang`:
+
+  ```toml
+  [dependencies]
+  naclac-lang = { version = "0.1.0", features = ["token"] }
+  ```
+</Note>
+
+## Supported extensions
+
+Naclac supports every Token-2022 extension that has on-chain utility. The table below lists each extension, whether it lives on a mint or a token account, and a one-line description of its behavior.
+
+| Extension | On | Description |
+| --- | --- | --- |
+| `TransferFeeConfig` | Mint | Withholds a configurable fee from every transfer, stored on the mint until withdrawn. |
+| `TransferHook` | Mint | Calls a configurable external program on every transfer. |
+| `TransferHookAccount` | Account | Marker set by Token-2022 during a hook-gated transfer to detect reentrancy. |
+| `MetadataPointer` | Mint | Points a mint at the account that holds its token metadata. |
+| `TokenMetadata` | Mint (via pointer) | Stores name, symbol, URI, and arbitrary key-value fields on a mint or separate account. |
+| `GroupPointer` | Mint | Points a mint at the account that holds its token group configuration. |
+| `GroupMemberPointer` | Mint | Points a mint at the account that holds its token group member configuration. |
+| `TokenGroup` | Mint (via pointer) | Defines a group with an update authority and max member size. |
+| `TokenGroupMember` | Mint (via pointer) | Marks a mint as a member of a token group. |
+| `InterestBearingConfig` | Mint | Accrues continuously-compounded interest at a configurable rate. |
+| `ScaledUiAmountConfig` | Mint | Scales the UI-reported amount by a configurable multiplier. |
+| `PausableConfig` | Mint | Allows an authority to pause and resume all transfers of the mint. |
+| `PausableAccount` | Account | Marker attached automatically to every account of a pausable mint. |
+| `PermanentDelegate` | Mint | Grants a single authority the power to transfer or burn from any account. |
+| `PermissionedBurnConfig` | Mint | Requires a permissioned-burn authority to co-sign every burn. |
+| `NonTransferable` | Mint | Prevents all transfers; tokens can only be minted or burned. |
+| `NonTransferableAccount` | Account | Marker attached automatically to every account of a non-transferable mint. |
+| `DefaultAccountState` | Mint | Sets the initial `AccountState` (initialized or frozen) for new token accounts. |
+| `ImmutableOwner` | Account | Prevents the account's owner from ever being reassigned. |
+| `MemoTransfer` | Account | Requires every inbound transfer to carry a preceding memo instruction. |
+| `MintCloseAuthority` | Mint | Allows a designated authority to close the mint once its supply is zero. |
+| `CpiGuard` | Account | Blocks certain privileged operations when invoked via CPI. |
+
+`CpiGuard` and `TransferHookAccount` are read-only from on-chain programs because the protocol enforces or toggles them automatically. `MemoTransfer` enable/disable actions are supported; `CpiGuard` enable/disable are not, because Token-2022 rejects those instructions when called from a CPI context.
+
+## Reading extensions off an account
+
+Use the `TokenInterfaceAccountExtensions` trait on `InterfaceAccount<Mint>` or `InterfaceAccount<TokenAccount>` to read an extension's raw bytes as a typed value.
+
+```rust tests/token/variants/heap/src/instructions/check_transfer_fee_config.rs
+pub fn check_transfer_fee_config(
+    ctx: Context<CheckTransferFeeConfig>,
+    args: CheckTransferFeeConfigArgs,
+) -> Result {
+    let config: TransferFeeConfig = ctx.accounts.mint.get_extension()?;
+
+    let matches = config.withheld_amount() == args.expected_withheld_amount
+        && config.newer_transfer_fee_basis_points() == args.expected_newer_basis_points
+        && config.newer_transfer_fee_maximum_fee() == args.expected_newer_maximum_fee
+        && config.calculate_fee(args.current_epoch, args.transfer_amount) == Some(args.expected_fee)
+        && config.calculate_post_fee_amount(args.current_epoch, args.transfer_amount)
+            == Some(args.expected_post_fee_amount);
+
+    if !matches {
+        return Err(NaclacError::ConstraintAddress.into());
+    }
+
+    Ok(())
+}
+```
+
+Every extension type implements the `Extension` trait, which carries its TLV type discriminant and the base account kind it belongs to (mint or account). The `get_extension` method walks the TLV region, verifies the account type marker, and returns a `Copy` value you can inspect directly.
+
+You can also check whether any disallowed extensions are present with `first_extension_outside`:
+
+```rust
+let bad: Option<u16> = ctx.accounts.mint.first_extension_outside(
+    INFORMATIONAL_MINT_EXTENSIONS,
+)?;
+```
+
+## Initializing extensions on a new mint
+
+Most mint extensions must be initialized **before** `initialize_mint` or `initialize_mint_signed` is called. Token-2022 rejects extension-initialization instructions on an already-initialized mint. The typical flow is:
+
+1. Allocate the mint account with enough space for the base mint (82 bytes) plus zero padding up to offset 165, plus the TLV header and extension value.
+2. Call the extension initializer CPI.
+3. Call `initialize_mint`.
+
+<Steps>
+  <Step title="Compute space">
+    Base 82 bytes + 83 bytes zero padding + 1-byte `AccountType` marker + 4-byte TLV header + extension size.
+  </Step>
+  <Step title="Allocate">
+    Use `system_program::create_account_signed` (or `create_account` for non-PDAs) with the computed space.
+  </Step>
+  <Step title="Initialize extension">
+    Call the appropriate `initialize_*` CPI from `naclac_lang::prelude`.
+  </Step>
+  <Step title="Initialize mint">
+    Call `initialize_mint` or `initialize_mint_signed`.
+  </Step>
+</Steps>
+
+### Pausable config example
+
+```rust tests/token/variants/heap/src/instructions/create_mint2022_with_pausable.rs
+const MINT_WITH_PAUSABLE_SPACE: u64 = 82 + 83 + 1 + 4 + 33;
+
+system_program::create_account_signed(
+    ctx.accounts.payer.to_cpi_handle_mut(),
+    ctx.accounts.mint.to_cpi_handle_mut(),
+    ctx.accounts.system_program.to_cpi_handle(),
+    lamports,
+    MINT_WITH_PAUSABLE_SPACE,
+    &ctx.accounts.token_program.address(),
+    mint_signer,
+)?;
+
+naclac_lang::prelude::initialize_pausable_config(
+    ctx.accounts.token_program.to_cpi_handle(),
+    ctx.accounts.mint.to_cpi_handle_mut(),
+    &mint_authority_address,
+)?;
+
+naclac_lang::prelude::initialize_mint(
+    ctx.accounts.token_program.to_cpi_handle(),
+    ctx.accounts.mint.to_cpi_handle_mut(),
+    decimals,
+    &mint_authority_address,
+    None,
+)?;
+```
+
+The same pattern applies to `initialize_transfer_fee_config`, `initialize_transfer_hook`, `initialize_interest_bearing_mint`, `initialize_permissioned_burn`, `initialize_scaled_ui_amount_config`, `initialize_non_transferable_mint`, `initialize_default_account_state`, `initialize_mint_close_authority`, `initialize_metadata_pointer`, `initialize_group_pointer`, and `initialize_group_member_pointer`.
+
+### Transfer fee config
+
+```rust
+naclac_lang::prelude::initialize_transfer_fee_config(
+    ctx.accounts.token_program.to_cpi_handle(),
+    ctx.accounts.mint.to_cpi_handle_mut(),
+    Some(&transfer_fee_config_authority),
+    Some(&withdraw_withheld_authority),
+    transfer_fee_basis_points,
+    maximum_fee,
+)?;
+```
+
+After initialization, every transfer against the mint withholds the configured fee. Use `TransferFeeConfig::calculate_fee(current_epoch, pre_fee_amount)` to compute the exact fee off-chain or on-chain, and `calculate_post_fee_amount` to determine what the recipient actually receives. Use `transfer_checked_with_fee` (passing `amount`, `decimals`, and the pre-computed `fee`) instead of the standard `transfer_checked` when transferring tokens on a fee-configured mint.
+
+### Metadata pointer and token metadata
+
+Token metadata lives on the account pointed to by `MetadataPointer`. A common self-referential pattern points the mint at itself:
+
+```rust tests/token/variants/heap/src/instructions/create_mint2022_with_metadata_pointer_and_metadata.rs
+naclac_lang::prelude::initialize_metadata_pointer(
+    ctx.accounts.token_program.to_cpi_handle(),
+    ctx.accounts.mint.to_cpi_handle_mut(),
+    Some(&mint_authority_address),
+    Some(&mint_address),
+)?;
+
+naclac_lang::prelude::initialize_mint(
+    ctx.accounts.token_program.to_cpi_handle(),
+    ctx.accounts.mint.to_cpi_handle_mut(),
+    decimals,
+    &mint_authority_address,
+    None,
+)?;
+
+naclac_lang::prelude::initialize_token_metadata_signed(
+    ctx.accounts.token_program.to_cpi_handle(),
+    metadata_handle,
+    ctx.accounts.mint_authority.to_cpi_handle(),
+    mint_handle,
+    ctx.accounts.mint_authority.to_cpi_handle(),
+    naclac_lang::prelude::TokenMetadataInitializeParams {
+        name: args.name,
+        symbol: args.symbol,
+        uri: args.uri,
+    },
+    authority_signer,
+)?;
+```
+
+<Warning>
+  Token metadata updates may grow the account via `resize`, but the CPI does not add lamports. Fund the account above its initial size at creation time so later updates stay rent-exempt.
+</Warning>
+
+## Ongoing actions for mutable extensions
+
+Some extensions allow their authorities to update values after initialization. Naclac exposes a CPI helper for each supported update action:
+
+| Extension | Update helpers |
+| --- | --- |
+| `TransferFeeConfig` | `set_transfer_fee`, `set_transfer_fee_signed` |
+| `InterestBearingConfig` | `update_interest_bearing_mint_rate`, `update_interest_bearing_mint_rate_signed` |
+| `PausableConfig` | `pause_mint`, `pause_mint_signed`, `resume_mint`, `resume_mint_signed` |
+| `ScaledUiAmountConfig` | `update_scaled_ui_amount_multiplier`, `update_scaled_ui_amount_multiplier_signed` |
+| `DefaultAccountState` | `update_default_account_state`, `update_default_account_state_signed` |
+| `MetadataPointer` | `update_metadata_pointer`, `update_metadata_pointer_signed` |
+| `GroupPointer` | `update_group_pointer`, `update_group_pointer_signed` |
+| `GroupMemberPointer` | `update_group_member_pointer`, `update_group_member_pointer_signed` |
+| `TokenGroup` | `update_token_group_max_size`, `update_token_group_max_size_signed`, `update_token_group_authority`, `update_token_group_authority_signed` |
+| `TokenMetadata` | `update_token_metadata_field`, `update_token_metadata_field_signed`, `remove_token_metadata_key`, `remove_token_metadata_key_signed`, `update_token_metadata_authority`, `update_token_metadata_authority_signed` |
+| `TransferHook` | `transfer_hook_update`, `transfer_hook_update_signed` |
+
+## Token-account extensions
+
+Some extensions are set on individual token accounts rather than the mint. `ImmutableOwner` must be initialized **before** `initialize_account`, while `MemoTransfer` is toggled **after** the account is initialized.
+
+### Immutable owner
+
+```rust
+naclac_lang::prelude::initialize_immutable_owner(
+    ctx.accounts.token_program.to_cpi_handle(),
+    ctx.accounts.token_account.to_cpi_handle_mut(),
+)?;
+
+naclac_lang::prelude::initialize_account(
+    ctx.accounts.token_program.to_cpi_handle(),
+    ctx.accounts.token_account.to_cpi_handle_mut(),
+    ctx.accounts.mint.to_cpi_handle(),
+    ctx.accounts.owner.to_cpi_handle(),
+)?;
+```
+
+### Memo transfer
+
+```rust tests/token/variants/heap/src/instructions/create_token_account_with_memo_transfer_required.rs
+system_program::create_account(
+    ctx.accounts.payer.to_cpi_handle_mut(),
+    ctx.accounts.token_account.to_cpi_handle_mut(),
+    ctx.accounts.system_program.to_cpi_handle(),
+    lamports,
+    TOKEN_ACCOUNT_WITH_MEMO_TRANSFER_SPACE,
+    &ctx.accounts.token_program.address(),
+)?;
+
+naclac_lang::prelude::initialize_account(
+    ctx.accounts.token_program.to_cpi_handle(),
+    ctx.accounts.token_account.to_cpi_handle_mut(),
+    ctx.accounts.mint.to_cpi_handle(),
+    ctx.accounts.owner.to_cpi_handle(),
+)?;
+
+naclac_lang::prelude::enable_required_memo_transfers(
+    ctx.accounts.token_program.to_cpi_handle(),
+    ctx.accounts.token_account.to_cpi_handle_mut(),
+    ctx.accounts.owner.to_cpi_handle(),
+)?;
+```
+
+To disable the requirement later, use `disable_required_memo_transfers` (or `disable_required_memo_transfers_signed`) with the same signature as `enable_required_memo_transfers`.
+
+## Transfers with extensions
+
+### Transfer with fee
+
+For mints carrying `TransferFeeConfig`, use `transfer_checked_with_fee` instead of the standard `transfer_checked`. Compute the fee off-chain or on-chain with `TransferFeeConfig::calculate_fee`, then pass it explicitly:
+
+```rust
+naclac_lang::prelude::transfer_checked_with_fee(
+    ctx.accounts.token_program.to_cpi_handle(),
+    ctx.accounts.source.to_cpi_handle_mut(),
+    ctx.accounts.mint.to_cpi_handle(),
+    ctx.accounts.destination.to_cpi_handle_mut(),
+    ctx.accounts.authority.to_cpi_handle(),
+    TransferCheckedWithFeeParams {
+        amount,
+        decimals,
+        fee,
+    },
+)?;
+```
+
+### Transfer with hook
+
+For mints carrying `TransferHook`, use `transfer_checked_with_hook` (Solana backend only, not Pinocchio). Pass the hook program and any extra accounts it requires via `remaining_accounts` or an explicit vector:
+
+```rust tests/token/variants/heap/src/instructions/exercise_transfer_checked_with_hook.rs
+let mut extra_accounts: Vec<CpiHandle<'_>> = vec![ctx.accounts.hook_program.to_cpi_handle()];
+extra_accounts.extend(ctx.remaining_accounts.iter().map(|info| info.to_cpi_handle()));
+
+naclac_lang::prelude::transfer_checked_with_hook_signed(
+    naclac_lang::prelude::TransferCheckedWithHookAccounts {
+        program: ctx.accounts.token_program.to_cpi_handle(),
+        from: ctx.accounts.source.to_cpi_handle_mut(),
+        mint: ctx.accounts.mint.to_cpi_handle(),
+        to: ctx.accounts.destination.to_cpi_handle_mut(),
+        authority: ctx.accounts.mint_authority.to_cpi_handle(),
+        hook_program: ctx.accounts.hook_program.to_cpi_handle(),
+        extra_accounts: &extra_accounts,
+    },
+    amount,
+    decimals,
+    signer,
+)?;
+```
+
+### Transfer with memo
+
+When a token account has `MemoTransfer` enabled, prepend a memo CPI before the transfer:
+
+```rust tests/token/variants/heap/src/instructions/transfer_tokens2022_with_memo.rs
+let memo_ix = spl_memo_interface::instruction::build_memo(
+    &memo_program_address,
+    b"ok",
+    &[],
+);
+let memo_accounts = [ctx.accounts.memo_program.to_cpi_handle()];
+naclac_lang::prelude::cpi::invoke_signed(&memo_ix, &memo_accounts, &[])?;
+
+ctx.accounts.token_program.transfer_checked_signed(
+    TransferCheckedAccounts { ... },
+    amount,
+    decimals,
+    signer,
+)?;
+```
+
+## Group and member lifecycle
+
+Use `initialize_group_pointer` and `initialize_group_member_pointer` on the mint first, then initialize the group itself with `initialize_token_group` and add members with `initialize_token_group_member`.
+
+```rust
+naclac_lang::prelude::initialize_token_group_signed(
+    ctx.accounts.token_program.to_cpi_handle(),
+    ctx.accounts.group.to_cpi_handle_mut(),
+    ctx.accounts.mint.to_cpi_handle(),
+    ctx.accounts.mint_authority.to_cpi_handle(),
+    Some(&update_authority),
+    max_size,
+    signer,
+)?;
+```
+
+Group metadata is stored on the account the pointer references (often the mint itself). Updates to max size and authority are supported via `update_token_group_max_size` and `update_token_group_authority`.
+
+## Permissioned burn
+
+When a mint carries `PermissionedBurnConfig`, every burn requires both the token account's owner and the permissioned-burn authority to sign. The unchecked variant `permissioned_burn` takes `amount` directly; the checked variant groups `amount` and `decimals` into `PermissionedBurnCheckedParams` to keep the signature compact:
+
+```rust
+naclac_lang::prelude::permissioned_burn_checked_signed(
+    ctx.accounts.token_program.to_cpi_handle(),
+    ctx.accounts.source.to_cpi_handle_mut(),
+    ctx.accounts.mint.to_cpi_handle_mut(),
+    ctx.accounts.permissioned_burn_authority.to_cpi_handle(),
+    ctx.accounts.owner.to_cpi_handle(),
+    PermissionedBurnCheckedParams { amount, decimals },
+    signer,
+)?;
+```
+
+## Runtime compatibility
+
+Naclac's extension module works on both the `solana` and `pinocchio` runtimes. Most CPI helpers have both unsigned and `_signed` variants. Pinocchio does not support `transfer_checked_with_hook`; use the Solana backend for hook-gated transfers. All other extensions, including `TokenMetadata` and `TokenGroup`, are fully supported on both backends.
+
+## Next steps
+
+- Review the full token CPI reference in [Token programs](/guides/tokens)
+- See the [token test suite](https://github.com/naclacframework/naclac-fw/tree/pending/tests/token) for exhaustive extension examples
+- Learn about [associated token accounts](/guides/associated-token-accounts) for ATA patterns with Token-2022

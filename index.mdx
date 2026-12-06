@@ -29,7 +29,10 @@ Naclac is a Rust framework for writing Solana smart contracts that prioritizes c
 
 ```rust programs/counter/src/lib.rs
 #![no_std]
-use { instructions::*, naclac_lang::prelude::* };
+use {
+    instructions::*,
+    naclac_lang::prelude::*,
+};
 
 declare_id!("3ssHbWJWpTnjkVjycjTecdnfSN4STz3iENDdLw8o6gdM");
 
@@ -49,11 +52,15 @@ pub mod counter {
     pub fn increment(ctx: Context<Increment>) -> Result {
         increment::increment(ctx)
     }
+
+    pub fn decrement(ctx: Context<Decrement>) -> Result {
+        decrement::decrement(ctx)
+    }
 }
 ```
 
 ```rust programs/counter/src/state/counter.rs
-use { crate::constants::SEED_COUNTER, naclac_lang::prelude::* };
+use {crate::constants::SEED_COUNTER, naclac_lang::prelude::*};
 
 #[account]
 #[seeds(SEED_COUNTER)]
@@ -64,20 +71,32 @@ pub struct Counter {
 ```
 
 ```rust programs/counter/src/instructions/increment.rs
-use naclac_lang::prelude::*;
-use crate::{ state::counter::Counter, systems::math::process_increment, events::CounterIncremented };
+use {
+    crate::{
+        errors::CounterError,
+        events::CounterIncremented,
+        state::counter::Counter,
+        systems::math::process_increment,
+    },
+    naclac_lang::prelude::*,
+};
 
 #[derive(Accounts)]
 pub struct Increment {
     #[account(mut)]
     pub authority: Signer,
 
-    #[account(mut, seeds = Counter::seeds(), authority = authority @ CounterError::Unauthorized)]
+    #[account(
+        mut,
+        seeds = Counter::seeds(),
+        authority = authority @ CounterError::Unauthorized
+    )]
     pub counter_account: Account<Counter>,
 }
 
 pub fn increment(ctx: Context<Increment>) -> Result {
     let counter_account = &mut ctx.accounts.counter_account;
+
     let new_count = process_increment(counter_account)?;
 
     emit!(CounterIncremented {
@@ -90,12 +109,21 @@ pub fn increment(ctx: Context<Increment>) -> Result {
 ```
 
 ```rust programs/counter/src/systems/math.rs
-use naclac_lang::prelude::*;
-use crate::{ errors::CounterError, state::counter::Counter };
+use {
+    crate::{errors::CounterError, state::counter::Counter},
+    naclac_lang::prelude::*,
+};
 
 #[system]
 pub fn process_increment(counter: &mut Counter) -> Result<u64> {
     counter.count += 1;
+    Ok(counter.count)
+}
+
+#[system]
+pub fn process_decrement(counter: &mut Counter) -> Result<u64> {
+    require!(counter.count > 0, CounterError::Underflow);
+    counter.count -= 1;
     Ok(counter.count)
 }
 ```

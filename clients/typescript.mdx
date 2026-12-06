@@ -4,18 +4,18 @@ description: "Use @naclac/client to interact with Naclac programs via generated 
 sidebarTitle: "TypeScript"
 ---
 
-The `@naclac/client` npm package is the official TypeScript SDK for the Naclac framework. It supports three usage patterns: a fully typed generated client for your own programs, a dynamic `Program` wrapper for any standard IDL, and direct use of re-exported Solana primitives when you don't have an IDL at all.
+The `@naclac/client` npm package is the official TypeScript SDK for the Naclac framework. It supports three usage patterns: a fully typed generated client for your own programs, a dynamic `Program` wrapper for any standard IDL, and direct use of re-exported Solana primitives when you do not have an IDL at all.
 
 ## Installation
 
 Install the package with your preferred package manager:
 
 ```bash
-npm install @naclac/client
+npm install @naclac-fw/client
 # or
-yarn add @naclac/client
+yarn add @naclac-fw/client
 # or
-pnpm add @naclac/client
+pnpm add @naclac-fw/client
 ```
 
 The package exposes two entry points:
@@ -31,42 +31,43 @@ When you build a program with the Naclac CLI, it generates a typed SDK under `ar
 
 ```typescript
 import * as naclac from "@naclac-fw/client/kit";
-import { NaclacCounterClient } from "./clients/src/generated/naclac_counter";
+import { CounterClient } from "./artifacts/clients/typescript/src/generated/counter/client-kit";
 
 const payer = await naclac.loadNodeWallet();
-const client = new NaclacCounterClient("devnet", payer);
+const client = new CounterClient("litesvm", payer);
 
 // Resolve PDAs automatically
-const counterPda = await client.getCounterAccountPda({});
+const [counterPda] = await client.getCounterAccountPda({});
 
 // Fetch strongly typed accounts
 const counterState = await client.fetchCounter(counterPda);
-console.log(`Current Count: ${counterState.count}`);
+console.log(`Current Count: ${counterState.data.count}`);
 
 // Send transactions
-await client
+const txResult = await client
   .increment({})
   .accounts({ authority: payer.address, counterAccount: counterPda })
   .rpc();
 
-// Listen to events
-const eventPromise = client.waitForCounterIncremented({ timeoutMs: 10000 });
-const event = await eventPromise;
-console.log("Event captured:", event);
+// Parse events from the returned transaction result
+const capturedEvents = await client.parseCounterIncrementedEventsFromTransaction(txResult);
+if (capturedEvents.length > 0) {
+  console.log("Event captured:", capturedEvents[0]);
+}
 ```
 
 ### Legacy example
 
 ```typescript
 import * as naclac from "@naclac-fw/client/legacy";
-import { NaclacCounterClient } from "./clients/src/generated/naclac_counter";
+import { CounterClient } from "./artifacts/clients/typescript/src/generated/counter/client-legacy";
 
 const payer = await naclac.loadNodeWallet();
-const client = new NaclacCounterClient("devnet", payer);
+const client = new CounterClient("litesvm", payer);
 
-const counterPda = await client.getCounterAccountPda({});
+const [counterPda] = await client.getCounterAccountPda({});
 const counterState = await client.fetchCounter(counterPda);
-console.log(`Current Count: ${counterState.count}`);
+console.log(`Current Count: ${counterState.data.count}`);
 
 await client
   .increment({})
@@ -123,12 +124,12 @@ const provider = naclac.createProvider("mainnet-beta");
 const wallet = await naclac.loadNodeWallet();
 
 const address = naclac.address("So11111111111111111111111111111111111111112");
-const ata = await naclac.getAssociatedTokenAddress(address, wallet.address);
+const [ata] = await naclac.getAssociatedTokenAddress(address, wallet.address);
 ```
 
 ## Providers
 
-Both Kit and Legacy support the same cluster strings: `"devnet"`, `"mainnet"`, `"localnet"`, `"litesvm"`, or a full `http(s)://` RPC URL. For `"litesvm"`, the SDK wires up a local LiteSVM provider that works in Node tests without a running validator.
+Both Kit and Legacy support the same cluster strings: `"devnet"`, `"mainnet"`, `"testnet"`, `"localnet"`, `"litesvm"`, or a full `http(s)://` RPC URL. For `"litesvm"`, the SDK wires up a local LiteSVM provider that works in Node tests without a running validator.
 
 ```typescript
 import * as naclac from "@naclac-fw/client/kit";
@@ -147,7 +148,7 @@ Generated Kit clients export `fetchXxx`, `fetchMaybeXxx`, `fetchAllXxx`, and `fe
 
 - `createMint(provider, mintSigner, tokenProgram, mintAuthority, decimals)`
 - `createAta(provider, mint, owner, tokenProgram)`
-- `getAssociatedTokenAddress(mint, owner)`
+- `getAssociatedTokenAddress(mint, owner, tokenProgram?)`
 - `mintTo(provider, mint, ata, authority, amount)`
 
 ## Next steps

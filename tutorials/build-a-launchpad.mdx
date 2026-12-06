@@ -1,0 +1,1641 @@
+---
+title: "Build a launchpad"
+description: "Build an AMM and a token-creator program that launches a new token, seeds a liquidity pool, and locks the LP shares in a single transaction."
+sidebarTitle: "Build a launchpad"
+---
+
+In this tutorial you build a two-program launchpad. The first program is an automated market maker (AMM) that supports initializing a pool, swapping tokens, adding liquidity, and removing liquidity. The second program is a token creator that mints a new SPL token and calls the AMM via a generated CPI client to seed a pool and lock the initial LP shares under a PDA that no instruction ever moves.
+
+You will write the programs using Naclac's `#[account]`, `#[derive(Accounts)]`, `#[program]`, and `#[system]` macros, use token account constraints and CPI helpers for SPL Token transfers, write [systems](/concepts/systems) for compile-time math safety, and test the full lifecycle with Rust integration tests on a local LiteSVM.
+
+## Prerequisites
+
+- Naclac CLI installed (see [Installation](/installation))
+- Basic familiarity with Naclac programs, accounts, and PDAs (see [Programs](/concepts/programs) and [Accounts](/concepts/accounts))
+- SPL Token concepts (see [Token programs](/guides/tokens))
+
+## What you will build
+
+Two programs in one workspace:
+
+1. `amm` - An AMM with four instructions:
+   - `initialize` - Creates a pool for two mints, both vaults, an LP mint, and seeds the pool with the first liquidity deposit.
+   - `swap` - Swaps an exact input amount of one pool token for output tokens of the other.
+   - `add_liquidity` - Deposits tokens proportionally and mints LP tokens.
+   - `remove_liquidity` - Burns LP tokens and returns proportional pool assets.
+2. `token_creator` - A single-instruction program that:
+   - Creates a new classic Token mint of fixed supply.
+   - Mints the full supply to the payer.
+   - Revokes the mint authority so the supply can never grow.
+   - CPI-calls `amm::initialize` through the generated `amm-client` CPI client to seed a pool against a quote mint.
+   - Reassigns the payer's LP token account to a `launch_record` PDA, locking the initial liquidity shares.
+
+## Project setup
+
+Create a new Naclac workspace and two program crates:
+
+```bash
+naclac init launchpad-tutorial --template rust
+cd launchpad-tutorial
+naclac new-program amm
+naclac new-program token_creator
+```
+
+### Workspace layout
+
+The example uses this directory structure:
+
+```text
+launchpad/
+  Cargo.toml          # workspace manifest
+  Naclac.toml         # naclac configuration
+  programs/
+    amm/
+      Cargo.toml
+      src/
+        lib.rs
+        constants.rs
+        errors.rs
+        events.rs
+        validation.rs
+        state/
+          mod.rs
+          pool_state.rs
+        systems/
+          mod.rs
+          math.rs
+        instructions/
+          mod.rs
+          initialize.rs
+          swap.rs
+          add_liquidity.rs
+          remove_liquidity.rs
+      tests/
+        amm_test.rs
+    token_creator/
+      Cargo.toml
+      src/
+        lib.rs
+        constants.rs
+        errors.rs
+        events.rs
+        state/
+          mod.rs
+          launch_record.rs
+        systems/
+          mod.rs
+          launch.rs
+        instructions/
+          mod.rs
+          launch_token.rs
+      tests/
+        launchpad_test.rs
+  artifacts/
+    clients/
+      rust/
+        amm/
+        token_creator/
+      typescript/
+        ...
+```
+
+### Cargo features and the token feature
+
+Both programs depend on `naclac-lang` with the `token` feature enabled. Without it, Cargo cannot see the token types and compilation fails.
+
+```toml programs/amm/Cargo.toml
+[dependencies]
+naclac-lang = { version = "0.1.0", features = ["token"] }
+```
+
+The AMM uses the default Pinocchio runtime and bytemuck layout, so its `Cargo.toml` includes:
+
+```toml programs/amm/Cargo.toml
+[features]
+default = ["bytemuck"]
+bytemuck = ["naclac-lang/bytemuck"]
+idl-build = ["naclac-lang/idl-build"]
+cpi = ["no-entrypoint"]
+no-entrypoint = []
+```
+
+The token creator also depends on the generated `amm-client` CPI crate, which must be built with `cpi` and `pinocchio` features so the CPI types use the same runtime as the caller:
+
+```toml programs/token_creator/Cargo.toml
+[dependencies]
+naclac-lang = { version = "0.1.0", features = ["token"] }
+amm-client = { path = "../../artifacts/clients/rust/amm", default-features = false, features = ["cpi", "pinocchio"] }
+```
+
+<Note>
+  `naclac build` calls `naclac generate` internally to produce the IDL and client SDKs for every program that depends on `naclac-lang`. Because `token_creator` depends on `amm-client`, the `amm` program must be built (and its client generated) before `token_creator` compiles. `naclac build` handles this ordering automatically by first compiling every program with `cargo build-sbf`, generating each IDL, then generating each client SDK, so `amm-client` is available by the time `token_creator` is compiled.
+</Note>
+
+## Step 1: Define AMM constants
+
+Create `programs/amm/src/constants.rs` with the PDA seed literals and LP decimals:
+
+```rust programs/amm/src/constants.rs
+pub const SEED_POOL: &[u8] = b"pool";
+pub const SEED_VAULT: &[u8] = b"vault";
+pub const SEED_LP_MINT: &[u8] = b"lp_mint";
+
+pub const LP_DECIMALS: u8 = 6;
+```
+
+## Step 2: Define AMM errors and events
+
+Create `programs/amm/src/errors.rs`:
+
+```rust programs/amm/src/errors.rs
+use naclac_lang::prelude::*;
+
+#[error_code]
+pub enum AmmError {
+    /// Invalid mint for the pool.
+    InvalidMint,
+    /// Overflow or math error.
+    Overflow,
+    /// Zero amount provided.
+    ZeroAmount,
+    /// Slippage limit exceeded.
+    SlippageExceeded,
+    /// The pool's reserves or LP supply cannot satisfy the request.
+    InsufficientLiquidity,
+    /// A Token-2022 mint carries an extension the pool does not accept.
+    UnsupportedMintExtension,
+    /// A swap would lower the product of the pool's reserves.
+    InvariantViolated,
+}
+```
+
+Create `programs/amm/src/events.rs`:
+
+```rust programs/amm/src/events.rs
+use naclac_lang::prelude::*;
+
+#[event]
+pub struct PoolInitialized {
+    pub token_a_mint: Address,
+    pub token_b_mint: Address,
+    pub lp_amount: u64,
+}
+
+#[event]
+pub struct SwapExecuted {
+    pub user: Address,
+    pub amount_in: u64,
+    pub amount_out: u64,
+}
+
+#[event]
+pub struct LiquidityAdded {
+    pub token_a_mint: Address,
+    pub token_b_mint: Address,
+    pub amount_a: u64,
+    pub amount_b: u64,
+    pub lp_minted: u64,
+}
+
+#[event]
+pub struct LiquidityRemoved {
+    pub token_a_mint: Address,
+    pub token_b_mint: Address,
+    pub amount_a: u64,
+    pub amount_b: u64,
+    pub lp_burned: u64,
+}
+```
+
+## Step 3: Define AMM state
+
+Create `programs/amm/src/state/pool_state.rs`. The account is a PDA derived from `"pool"`, the two mint addresses, and a user-supplied `id`.
+
+```rust programs/amm/src/state/pool_state.rs
+use {
+    crate::constants::{SEED_LP_MINT, SEED_POOL, SEED_VAULT},
+    naclac_lang::prelude::*,
+};
+
+#[account]
+#[seeds(SEED_POOL, token_a_mint, token_b_mint, id, bump = bump)]
+pub struct PoolState {
+    pub id: u64,
+    pub token_a_mint: Address,
+    pub token_b_mint: Address,
+    pub vault_a: Address,
+    pub vault_b: Address,
+    pub lp_mint: Address,
+    pub bump: u8,
+}
+
+#[derive(Seeds)]
+#[seeds(SEED_LP_MINT, pool: Address)]
+pub struct LpMintSeeds;
+
+#[derive(Seeds)]
+#[seeds(SEED_VAULT, pool: Address, mint: Address)]
+pub struct VaultSeeds;
+```
+
+The `#[seeds]` attribute tells Naclac how to derive the PDA. `LpMintSeeds` and `VaultSeeds` are reusable seed structs for the LP mint and the two vault token accounts.
+
+## Step 4: AMM validation helpers
+
+Create `programs/amm/src/validation.rs` for checks the framework's declarative constraints do not cover:
+
+```rust programs/amm/src/validation.rs
+use {crate::errors::AmmError, naclac_lang::prelude::*};
+
+/// Whether `a` sorts strictly before `b` as raw bytes.
+pub fn is_ascending(a: &Address, b: &Address) -> bool {
+    let a: &[u8] = a.as_ref();
+    let b: &[u8] = b.as_ref();
+    a < b
+}
+
+/// Fails unless every extension on `mint` is one of
+/// [`INFORMATIONAL_MINT_EXTENSIONS`]. A mint owned by the legacy Token program
+/// has none.
+pub fn require_supported_mint(mint: &InterfaceAccount<Mint>) -> Result {
+    let outside = mint.first_extension_outside(INFORMATIONAL_MINT_EXTENSIONS)?;
+    require!(outside.is_none(), AmmError::UnsupportedMintExtension);
+    Ok(())
+}
+```
+
+## Step 5: AMM systems math
+
+Create `programs/amm/src/systems/math.rs`. This module uses Naclac's `#[system]` attribute to declare pure calculation routines with compile-time error mapping.
+
+```rust programs/amm/src/systems/math.rs
+use {crate::errors::AmmError, naclac_lang::prelude::*};
+
+pub const FEE_DENOMINATOR: u64 = 10_000;
+pub const SWAP_FEE_BPS: u64 = 25;
+
+/// `⌊a · b / c⌋` without an intermediate overflow. Fails with `Overflow` when
+/// `c` is zero.
+#[system(error = "crate::errors::AmmError::Overflow")]
+fn mul_div_floor_wide(a: u64, b: u64, c: u64) -> Result<u128> {
+    Ok(u128::from(a) * u128::from(b) / u128::from(c))
+}
+
+/// `⌊a · b / c⌋`. Fails with `Overflow` when `c` is zero or the result does
+/// not fit a `u64`.
+#[system(error = "crate::errors::AmmError::Overflow")]
+pub fn mul_div_floor(a: u64, b: u64, c: u64) -> Result<u64> {
+    let quotient = mul_div_floor_wide(a, b, c)?;
+    u64::try_from(quotient).map_err(|_| AmmError::Overflow.into())
+}
+
+/// `⌈a · b / c⌉`. Fails with `Overflow` when `c` is zero or the result does
+/// not fit a `u64`.
+#[system(rounding = "up", error = "crate::errors::AmmError::Overflow")]
+pub fn mul_div_ceil(a: u64, b: u64, c: u64) -> Result<u64> {
+    let quotient = u128::from(a) * u128::from(b) / u128::from(c);
+    u64::try_from(quotient).map_err(|_| AmmError::Overflow.into())
+}
+
+/// Shares minted for the first deposit: `⌊√(amount_a · amount_b)⌋`.
+#[system(error = "crate::errors::AmmError::Overflow")]
+pub fn process_initialize_lp_amount(amount_a: u64, amount_b: u64) -> Result<u64> {
+    let product = u128::from(amount_a) * u128::from(amount_b);
+    let lp_amount = u64::try_from(integer_sqrt(product)).map_err(|_| AmmError::Overflow)?;
+    require!(lp_amount > 0, AmmError::ZeroAmount);
+    Ok(lp_amount)
+}
+
+/// Output of swapping `amount_in` into a pool holding `x` of the input token
+/// and `y` of the output token. The fee is taken from the input first; the
+/// product of the reserves never falls.
+#[system(error = "crate::errors::AmmError::Overflow")]
+pub fn process_swap_output(x: u64, y: u64, amount_in: u64, fee_bps: u64) -> Result<u64> {
+    require!(x > 0 && y > 0, AmmError::InsufficientLiquidity);
+    let amount_in_after_fee =
+        mul_div_floor(amount_in, FEE_DENOMINATOR - fee_bps, FEE_DENOMINATOR)?;
+    mul_div_floor(y, amount_in_after_fee, x + amount_in_after_fee)
+}
+
+/// Fails unless the product of the reserves after a swap is at least the
+/// product before it.
+#[system(error = "crate::errors::AmmError::Overflow")]
+pub fn require_reserve_product_not_lower(
+    x: u64,
+    y: u64,
+    amount_in: u64,
+    amount_out: u64,
+) -> Result {
+    let before = u128::from(x) * u128::from(y);
+    let after = u128::from(x + amount_in) * u128::from(y - amount_out);
+    require!(after >= before, AmmError::InvariantViolated);
+    Ok(())
+}
+
+/// For a deposit of at most `max_amount_a` and `max_amount_b` into reserves
+/// `x` and `y` with `lp_supply` shares: `(amount_a, amount_b, shares)`, the
+/// amounts taken and the shares minted. Shares are the smaller of the two
+/// legs' worth, and a zero-share deposit is refused.
+#[system(error = "crate::errors::AmmError::Overflow")]
+pub fn process_add_liquidity_math(
+    x: u64,
+    y: u64,
+    lp_supply: u64,
+    max_amount_a: u64,
+    max_amount_b: u64,
+) -> Result<(u64, u64, u64)> {
+    require!(lp_supply > 0 && x > 0 && y > 0, AmmError::InsufficientLiquidity);
+
+    let shares_a = mul_div_floor_wide(max_amount_a, lp_supply, x)?;
+    let shares_b = mul_div_floor_wide(max_amount_b, lp_supply, y)?;
+    let lp_to_mint = u64::try_from(shares_a.min(shares_b)).map_err(|_| AmmError::Overflow)?;
+    require!(lp_to_mint > 0, AmmError::ZeroAmount);
+
+    let deposit_a = mul_div_ceil(lp_to_mint, x, lp_supply)?;
+    let deposit_b = mul_div_ceil(lp_to_mint, y, lp_supply)?;
+    Ok((deposit_a, deposit_b, lp_to_mint))
+}
+
+/// What burning `lp_amount` of `lp_supply` shares takes out of reserves `x`
+/// and `y`: `(amount_a, amount_b)`.
+#[system(error = "crate::errors::AmmError::Overflow")]
+pub fn process_remove_liquidity_math(
+    x: u64,
+    y: u64,
+    lp_supply: u64,
+    lp_amount: u64,
+) -> Result<(u64, u64)> {
+    require!(lp_amount > 0, AmmError::ZeroAmount);
+    require!(lp_supply > 0 && lp_amount <= lp_supply, AmmError::InsufficientLiquidity);
+
+    let amount_a = mul_div_floor(x, lp_amount, lp_supply)?;
+    let amount_b = mul_div_floor(y, lp_amount, lp_supply)?;
+    require!(amount_a > 0 && amount_b > 0, AmmError::ZeroAmount);
+
+    Ok((amount_a, amount_b))
+}
+
+/// `⌊√val⌋`. Newton's iteration from `2^⌈bits/2⌉`.
+fn integer_sqrt(val: u128) -> u128 {
+    if val == 0 {
+        return 0;
+    }
+    let bits = 128 - val.leading_zeros();
+    let mut result = 1u128 << bits.div_ceil(2);
+    loop {
+        let next = (result + val / result) / 2;
+        if next >= result {
+            return result;
+        }
+        result = next;
+    }
+}
+```
+
+The `#[system]` macro maps each function's `Result` onto the declared `AmmError` variant. The math module also includes extensive proptest unit tests (not shown here) that verify round-trip safety: depositing then withdrawing never profits, and swapping there-and-back never profits.
+
+## Step 6: Implement the AMM initialize instruction
+
+Create `programs/amm/src/instructions/initialize.rs`. The payer funds every account the pool creates and is also the depositor of the pool's first liquidity. The program creates both vaults, the LP mint, and the depositor's LP token account itself.
+
+```rust programs/amm/src/instructions/initialize.rs
+use {
+    crate::{
+        constants::LP_DECIMALS,
+        errors::AmmError,
+        events::PoolInitialized,
+        state::pool_state::{LpMintSeeds, PoolState, VaultSeeds},
+        systems::process_initialize_lp_amount,
+        validation::{is_ascending, require_supported_mint},
+    },
+    naclac_lang::prelude::*,
+};
+
+#[derive(Accounts)]
+#[instruction(id: u64)]
+pub struct Initialize {
+    #[account(mut)]
+    pub payer: Signer,
+
+    #[account(mint::token_program = token_program_a)]
+    pub token_a_mint: InterfaceAccount<Mint>,
+
+    #[account(mint::token_program = token_program_b)]
+    pub token_b_mint: InterfaceAccount<Mint>,
+
+    #[account(
+        init,
+        payer = payer,
+        seeds = PoolState::seeds(token_a_mint.address(), token_b_mint.address(), id),
+        bump
+    )]
+    pub pool_state: Account<PoolState>,
+
+    #[account(
+        init,
+        payer = payer,
+        seeds = LpMintSeeds::seeds(pool_state.address()),
+        bump,
+        mint::decimals = LP_DECIMALS,
+        mint::authority = pool_state,
+        mint::token_program = lp_token_program,
+    )]
+    pub lp_mint: UncheckedAccount,
+
+    #[account(
+        init,
+        payer = payer,
+        seeds = VaultSeeds::seeds(pool_state.address(), token_a_mint.address()),
+        bump,
+        token::mint = token_a_mint,
+        token::authority = pool_state,
+        token::token_program = token_program_a,
+    )]
+    pub vault_a: UncheckedAccount,
+
+    #[account(
+        init,
+        payer = payer,
+        seeds = VaultSeeds::seeds(pool_state.address(), token_b_mint.address()),
+        bump,
+        token::mint = token_b_mint,
+        token::authority = pool_state,
+        token::token_program = token_program_b,
+    )]
+    pub vault_b: UncheckedAccount,
+
+    #[account(
+        mut,
+        token::mint = token_a_mint,
+        token::authority = payer,
+    )]
+    pub depositor_token_a: InterfaceAccount<TokenAccount>,
+
+    #[account(
+        mut,
+        token::mint = token_b_mint,
+        token::authority = payer,
+    )]
+    pub depositor_token_b: InterfaceAccount<TokenAccount>,
+
+    #[account(
+        init,
+        payer = payer,
+        associated_token::mint = lp_mint,
+        associated_token::authority = payer,
+        associated_token::token_program = lp_token_program,
+    )]
+    pub depositor_lp: UncheckedAccount,
+
+    pub token_program_a: Interface<TokenInterface>,
+
+    #[account(dup)]
+    pub token_program_b: Interface<TokenInterface>,
+
+    #[account(dup)]
+    pub lp_token_program: Program<Token>,
+
+    pub associated_token_program: Program<AssociatedToken>,
+    pub system_program: Program<System>,
+}
+
+pub fn initialize(ctx: Context<Initialize>, id: u64, amount_a: u64, amount_b: u64) -> Result {
+    require!(amount_a > 0 && amount_b > 0, AmmError::ZeroAmount);
+    require!(
+        is_ascending(
+            &ctx.accounts.token_a_mint.address(),
+            &ctx.accounts.token_b_mint.address()
+        ),
+        AmmError::InvalidMint
+    );
+    require_supported_mint(&ctx.accounts.token_a_mint)?;
+    require_supported_mint(&ctx.accounts.token_b_mint)?;
+
+    let pool = &mut ctx.accounts.pool_state;
+    pool.id = id;
+    pool.token_a_mint = ctx.accounts.token_a_mint.address();
+    pool.token_b_mint = ctx.accounts.token_b_mint.address();
+    pool.vault_a = ctx.accounts.vault_a.address();
+    pool.vault_b = ctx.accounts.vault_b.address();
+    pool.lp_mint = ctx.accounts.lp_mint.address();
+    pool.bump = ctx.bumps.pool_state;
+
+    let token_a_decimals = ctx.accounts.token_a_mint.decimals();
+    ctx.accounts.token_program_a.transfer_checked(
+        TransferCheckedAccounts {
+            from: &mut ctx.accounts.depositor_token_a,
+            mint: &ctx.accounts.token_a_mint,
+            to: &mut ctx.accounts.vault_a,
+            authority: &ctx.accounts.payer,
+        },
+        amount_a,
+        token_a_decimals,
+    )?;
+
+    let token_b_decimals = ctx.accounts.token_b_mint.decimals();
+    ctx.accounts.token_program_b.transfer_checked(
+        TransferCheckedAccounts {
+            from: &mut ctx.accounts.depositor_token_b,
+            mint: &ctx.accounts.token_b_mint,
+            to: &mut ctx.accounts.vault_b,
+            authority: &ctx.accounts.payer,
+        },
+        amount_b,
+        token_b_decimals,
+    )?;
+
+    let lp_amount = process_initialize_lp_amount(amount_a, amount_b)?;
+
+    ctx.accounts
+        .with_pool_state_signer(id, ctx.bumps.pool_state, |accounts, signer| {
+            accounts.lp_token_program.mint_to_signed(
+                MintToAccounts {
+                    mint: &mut accounts.lp_mint,
+                    to: &mut accounts.depositor_lp,
+                    authority: &accounts.pool_state,
+                },
+                lp_amount,
+                signer,
+            )
+        })?;
+
+    emit!(PoolInitialized {
+        token_a_mint: ctx.accounts.token_a_mint.address(),
+        token_b_mint: ctx.accounts.token_b_mint.address(),
+        lp_amount,
+    });
+
+    Ok(())
+}
+```
+
+## Step 7: Implement the AMM swap instruction
+
+Create `programs/amm/src/instructions/swap.rs`:
+
+```rust programs/amm/src/instructions/swap.rs
+use {
+    crate::{
+        errors::AmmError,
+        events::SwapExecuted,
+        state::pool_state::PoolState,
+        systems::{process_swap_output, require_reserve_product_not_lower, SWAP_FEE_BPS},
+    },
+    naclac_lang::prelude::*,
+};
+
+#[derive(Accounts)]
+pub struct Swap {
+    #[account(mut)]
+    pub user: Signer,
+
+    #[account(
+        token_a_mint = token_a_mint,
+        token_b_mint = token_b_mint,
+    )]
+    pub pool_state: Account<PoolState>,
+
+    #[account(mint::token_program = token_program_a)]
+    pub token_a_mint: InterfaceAccount<Mint>,
+
+    #[account(mint::token_program = token_program_b)]
+    pub token_b_mint: InterfaceAccount<Mint>,
+
+    #[account(
+        mut,
+        token::authority = pool_state,
+    )]
+    pub pool_source_vault: InterfaceAccount<TokenAccount>,
+
+    #[account(
+        mut,
+        token::authority = pool_state,
+    )]
+    pub pool_destination_vault: InterfaceAccount<TokenAccount>,
+
+    #[account(
+        mut,
+        token::authority = user,
+    )]
+    pub user_source_token: InterfaceAccount<TokenAccount>,
+
+    #[account(
+        mut,
+        token::authority = user,
+    )]
+    pub user_destination_token: InterfaceAccount<TokenAccount>,
+
+    pub token_program_a: Interface<TokenInterface>,
+
+    #[account(dup)]
+    pub token_program_b: Interface<TokenInterface>,
+}
+
+pub fn swap(ctx: Context<Swap>, amount_in: u64, minimum_amount_out: u64) -> Result {
+    require!(amount_in > 0, AmmError::ZeroAmount);
+
+    require!(
+        (ctx.accounts.pool_source_vault.address() == ctx.accounts.pool_state.vault_a
+            && ctx.accounts.pool_destination_vault.address() == ctx.accounts.pool_state.vault_b)
+            || (ctx.accounts.pool_source_vault.address() == ctx.accounts.pool_state.vault_b
+                && ctx.accounts.pool_destination_vault.address() == ctx.accounts.pool_state.vault_a),
+        AmmError::InvalidMint
+    );
+
+    require!(
+        ctx.accounts.user_source_token.mint() == ctx.accounts.pool_source_vault.mint(),
+        AmmError::InvalidMint
+    );
+    require!(
+        ctx.accounts.user_destination_token.mint() == ctx.accounts.pool_destination_vault.mint(),
+        AmmError::InvalidMint
+    );
+
+    let x = ctx.accounts.pool_source_vault.amount();
+    let y = ctx.accounts.pool_destination_vault.amount();
+
+    let amount_out = process_swap_output(x, y, amount_in, SWAP_FEE_BPS)?;
+    require!(amount_out > 0, AmmError::ZeroAmount);
+    require!(amount_out >= minimum_amount_out, AmmError::SlippageExceeded);
+    require_reserve_product_not_lower(x, y, amount_in, amount_out)?;
+
+    let source_is_token_a = ctx.accounts.pool_source_vault.mint() == ctx.accounts.token_a_mint.address();
+    let (source_mint, destination_mint) = if source_is_token_a {
+        (&ctx.accounts.token_a_mint, &ctx.accounts.token_b_mint)
+    } else {
+        (&ctx.accounts.token_b_mint, &ctx.accounts.token_a_mint)
+    };
+    let (source_program, destination_program) = if source_is_token_a {
+        (&ctx.accounts.token_program_a, &ctx.accounts.token_program_b)
+    } else {
+        (&ctx.accounts.token_program_b, &ctx.accounts.token_program_a)
+    };
+    let source_decimals = source_mint.decimals();
+    let destination_decimals = destination_mint.decimals();
+
+    source_program.transfer_checked(
+        TransferCheckedAccounts {
+            from: &mut ctx.accounts.user_source_token,
+            mint: source_mint,
+            to: &mut ctx.accounts.pool_source_vault,
+            authority: &ctx.accounts.user,
+        },
+        amount_in,
+        source_decimals,
+    )?;
+
+    ctx.accounts.pool_state.with_signer_seeds(|signer_seeds| {
+        destination_program.transfer_checked_signed(
+            TransferCheckedAccounts {
+                from: &mut ctx.accounts.pool_destination_vault,
+                mint: destination_mint,
+                to: &mut ctx.accounts.user_destination_token,
+                authority: &ctx.accounts.pool_state,
+            },
+            amount_out,
+            destination_decimals,
+            signer_seeds,
+        )
+    })?;
+
+    emit!(SwapExecuted {
+        user: ctx.accounts.user.address(),
+        amount_in,
+        amount_out,
+    });
+
+    Ok(())
+}
+```
+
+## Step 8: Implement add and remove liquidity
+
+Create `programs/amm/src/instructions/add_liquidity.rs`:
+
+```rust programs/amm/src/instructions/add_liquidity.rs
+use {
+    crate::{
+        errors::AmmError,
+        events::LiquidityAdded,
+        state::pool_state::PoolState,
+        systems::process_add_liquidity_math,
+    },
+    naclac_lang::prelude::*,
+};
+
+#[derive(Accounts)]
+pub struct AddLiquidity {
+    #[account(mut)]
+    pub user: Signer,
+
+    #[account(
+        mut,
+        token_a_mint = token_a_mint,
+        token_b_mint = token_b_mint,
+        lp_mint = lp_mint,
+        vault_a = vault_a,
+        vault_b = vault_b,
+    )]
+    pub pool_state: Account<PoolState>,
+
+    #[account(mint::token_program = token_program_a)]
+    pub token_a_mint: InterfaceAccount<Mint>,
+
+    #[account(mint::token_program = token_program_b)]
+    pub token_b_mint: InterfaceAccount<Mint>,
+
+    #[account(
+        mut,
+        token::mint = token_a_mint,
+        token::authority = pool_state,
+    )]
+    pub vault_a: InterfaceAccount<TokenAccount>,
+
+    #[account(
+        mut,
+        token::mint = token_b_mint,
+        token::authority = pool_state,
+    )]
+    pub vault_b: InterfaceAccount<TokenAccount>,
+
+    #[account(
+        mut,
+        mint::authority = pool_state,
+    )]
+    pub lp_mint: Account<Mint>,
+
+    #[account(
+        mut,
+        token::mint = token_a_mint,
+        token::authority = user,
+    )]
+    pub user_token_a: InterfaceAccount<TokenAccount>,
+
+    #[account(
+        mut,
+        token::mint = token_b_mint,
+        token::authority = user,
+    )]
+    pub user_token_b: InterfaceAccount<TokenAccount>,
+
+    #[account(
+        mut,
+        token::mint = lp_mint,
+        token::authority = user,
+    )]
+    pub user_lp: Account<TokenAccount>,
+
+    pub token_program_a: Interface<TokenInterface>,
+
+    #[account(dup)]
+    pub token_program_b: Interface<TokenInterface>,
+
+    #[account(dup)]
+    pub lp_token_program: Program<Token>,
+}
+
+pub fn add_liquidity(
+    ctx: Context<AddLiquidity>,
+    max_amount_a: u64,
+    max_amount_b: u64,
+    min_lp: u64,
+) -> Result {
+    let x = ctx.accounts.vault_a.amount();
+    let y = ctx.accounts.vault_b.amount();
+    let lp_supply = ctx.accounts.lp_mint.supply();
+
+    let (deposit_a, deposit_b, lp_to_mint) = process_add_liquidity_math(
+        x,
+        y,
+        lp_supply,
+        max_amount_a,
+        max_amount_b,
+    )?;
+    require!(lp_to_mint >= min_lp, AmmError::SlippageExceeded);
+
+    let token_a_decimals = ctx.accounts.token_a_mint.decimals();
+    let token_b_decimals = ctx.accounts.token_b_mint.decimals();
+
+    ctx.accounts.token_program_a.transfer_checked(
+        TransferCheckedAccounts {
+            from: &mut ctx.accounts.user_token_a,
+            mint: &ctx.accounts.token_a_mint,
+            to: &mut ctx.accounts.vault_a,
+            authority: &ctx.accounts.user,
+        },
+        deposit_a,
+        token_a_decimals,
+    )?;
+
+    ctx.accounts.token_program_b.transfer_checked(
+        TransferCheckedAccounts {
+            from: &mut ctx.accounts.user_token_b,
+            mint: &ctx.accounts.token_b_mint,
+            to: &mut ctx.accounts.vault_b,
+            authority: &ctx.accounts.user,
+        },
+        deposit_b,
+        token_b_decimals,
+    )?;
+
+    ctx.accounts.pool_state.with_signer_seeds(|signer_seeds| {
+        ctx.accounts.lp_token_program.mint_to_signed(
+            MintToAccounts {
+                mint: &mut ctx.accounts.lp_mint,
+                to: &mut ctx.accounts.user_lp,
+                authority: &ctx.accounts.pool_state,
+            },
+            lp_to_mint,
+            signer_seeds,
+        )
+    })?;
+
+    emit!(LiquidityAdded {
+        token_a_mint: ctx.accounts.pool_state.token_a_mint,
+        token_b_mint: ctx.accounts.pool_state.token_b_mint,
+        amount_a: deposit_a,
+        amount_b: deposit_b,
+        lp_minted: lp_to_mint,
+    });
+
+    Ok(())
+}
+```
+
+Create `programs/amm/src/instructions/remove_liquidity.rs`:
+
+```rust programs/amm/src/instructions/remove_liquidity.rs
+use {
+    crate::{
+        errors::AmmError,
+        events::LiquidityRemoved,
+        state::pool_state::PoolState,
+        systems::process_remove_liquidity_math,
+    },
+    naclac_lang::prelude::*,
+};
+
+#[derive(Accounts)]
+pub struct RemoveLiquidity {
+    #[account(mut)]
+    pub user: Signer,
+
+    #[account(
+        mut,
+        token_a_mint = token_a_mint,
+        token_b_mint = token_b_mint,
+        lp_mint = lp_mint,
+        vault_a = vault_a,
+        vault_b = vault_b,
+    )]
+    pub pool_state: Account<PoolState>,
+
+    #[account(mint::token_program = token_program_a)]
+    pub token_a_mint: InterfaceAccount<Mint>,
+
+    #[account(mint::token_program = token_program_b)]
+    pub token_b_mint: InterfaceAccount<Mint>,
+
+    #[account(
+        mut,
+        token::mint = token_a_mint,
+        token::authority = pool_state,
+    )]
+    pub vault_a: InterfaceAccount<TokenAccount>,
+
+    #[account(
+        mut,
+        token::mint = token_b_mint,
+        token::authority = pool_state,
+    )]
+    pub vault_b: InterfaceAccount<TokenAccount>,
+
+    #[account(
+        mut,
+        mint::authority = pool_state,
+    )]
+    pub lp_mint: Account<Mint>,
+
+    #[account(
+        mut,
+        token::mint = token_a_mint,
+        token::authority = user,
+    )]
+    pub user_token_a: InterfaceAccount<TokenAccount>,
+
+    #[account(
+        mut,
+        token::mint = token_b_mint,
+        token::authority = user,
+    )]
+    pub user_token_b: InterfaceAccount<TokenAccount>,
+
+    #[account(
+        mut,
+        token::mint = lp_mint,
+        token::authority = user,
+    )]
+    pub user_lp: Account<TokenAccount>,
+
+    pub token_program_a: Interface<TokenInterface>,
+
+    #[account(dup)]
+    pub token_program_b: Interface<TokenInterface>,
+
+    #[account(dup)]
+    pub lp_token_program: Program<Token>,
+}
+
+pub fn remove_liquidity(
+    ctx: Context<RemoveLiquidity>,
+    lp_amount: u64,
+    min_amount_a: u64,
+    min_amount_b: u64,
+) -> Result {
+    let x = ctx.accounts.vault_a.amount();
+    let y = ctx.accounts.vault_b.amount();
+    let lp_supply = ctx.accounts.lp_mint.supply();
+
+    let (amount_a, amount_b) = process_remove_liquidity_math(
+        x,
+        y,
+        lp_supply,
+        lp_amount,
+    )?;
+    require!(
+        amount_a >= min_amount_a && amount_b >= min_amount_b,
+        AmmError::SlippageExceeded
+    );
+
+    ctx.accounts.lp_token_program.burn(
+        BurnAccounts {
+            mint: &mut ctx.accounts.lp_mint,
+            from: &mut ctx.accounts.user_lp,
+            authority: &ctx.accounts.user,
+        },
+        lp_amount,
+    )?;
+
+    let token_a_decimals = ctx.accounts.token_a_mint.decimals();
+    let token_b_decimals = ctx.accounts.token_b_mint.decimals();
+
+    ctx.accounts.pool_state.with_signer_seeds(|signer_seeds| {
+        ctx.accounts.token_program_a.transfer_checked_signed(
+            TransferCheckedAccounts {
+                from: &mut ctx.accounts.vault_a,
+                mint: &ctx.accounts.token_a_mint,
+                to: &mut ctx.accounts.user_token_a,
+                authority: &ctx.accounts.pool_state,
+            },
+            amount_a,
+            token_a_decimals,
+            signer_seeds,
+        )?;
+
+        ctx.accounts.token_program_b.transfer_checked_signed(
+            TransferCheckedAccounts {
+                from: &mut ctx.accounts.vault_b,
+                mint: &ctx.accounts.token_b_mint,
+                to: &mut ctx.accounts.user_token_b,
+                authority: &ctx.accounts.pool_state,
+            },
+            amount_b,
+            token_b_decimals,
+            signer_seeds,
+        )
+    })?;
+
+    emit!(LiquidityRemoved {
+        token_a_mint: ctx.accounts.pool_state.token_a_mint,
+        token_b_mint: ctx.accounts.pool_state.token_b_mint,
+        amount_a,
+        amount_b,
+        lp_burned: lp_amount,
+    });
+
+    Ok(())
+}
+```
+
+## Step 9: Wire the AMM program module
+
+Create `programs/amm/src/instructions/mod.rs`:
+
+```rust programs/amm/src/instructions/mod.rs
+pub mod add_liquidity;
+pub mod initialize;
+pub mod remove_liquidity;
+pub mod swap;
+
+pub use {
+    add_liquidity::*,
+    initialize::*,
+    remove_liquidity::*,
+    swap::*,
+};
+```
+
+Create the AMM entry point in `programs/amm/src/lib.rs`:
+
+```rust programs/amm/src/lib.rs
+#![no_std]
+
+#[cfg(test)]
+extern crate std;
+
+use {
+    instructions::*,
+    naclac_lang::prelude::*,
+};
+
+declare_id!("3BpKpLxLuskuhh1xjK51dmTPpu5CmhekKTNg3RWBx3qo");
+
+pub mod constants;
+pub mod errors;
+pub mod events;
+pub mod instructions;
+pub mod state;
+pub mod systems;
+pub mod validation;
+
+#[program]
+pub mod amm {
+    pub fn initialize(ctx: Context<Initialize>, id: u64, amount_a: u64, amount_b: u64) -> Result {
+        initialize::initialize(ctx, id, amount_a, amount_b)
+    }
+
+    pub fn swap(ctx: Context<Swap>, amount_in: u64, minimum_amount_out: u64) -> Result {
+        swap::swap(ctx, amount_in, minimum_amount_out)
+    }
+
+    pub fn add_liquidity(
+        ctx: Context<AddLiquidity>,
+        max_amount_a: u64,
+        max_amount_b: u64,
+        min_lp: u64,
+    ) -> Result {
+        add_liquidity::add_liquidity(ctx, max_amount_a, max_amount_b, min_lp)
+    }
+
+    pub fn remove_liquidity(
+        ctx: Context<RemoveLiquidity>,
+        lp_amount: u64,
+        min_amount_a: u64,
+        min_amount_b: u64,
+    ) -> Result {
+        remove_liquidity::remove_liquidity(ctx, lp_amount, min_amount_a, min_amount_b)
+    }
+}
+```
+
+## Step 10: Define the token creator state
+
+Create `programs/token_creator/src/state/launch_record.rs`:
+
+```rust programs/token_creator/src/state/launch_record.rs
+use {
+    crate::constants::{SEED_LAUNCH, SEED_MINT},
+    naclac_lang::prelude::*,
+};
+
+#[account]
+#[seeds(SEED_LAUNCH, creator, id: u64)]
+pub struct LaunchRecord {
+    pub creator: Address,
+    pub mint: Address,
+    pub amount_token: u64,
+    pub amount_quote: u64,
+}
+
+#[derive(Seeds)]
+#[seeds(SEED_MINT, creator: Address, id: u64)]
+pub struct LaunchMintSeeds;
+```
+
+## Step 11: Define token creator errors, events, and systems
+
+Create `programs/token_creator/src/errors.rs`:
+
+```rust programs/token_creator/src/errors.rs
+use naclac_lang::prelude::*;
+
+#[error_code]
+pub enum LaunchpadError {
+    /// The pool and launcher token amounts add up past `u64::MAX`.
+    Overflow,
+}
+```
+
+Create `programs/token_creator/src/events.rs`:
+
+```rust programs/token_creator/src/events.rs
+use naclac_lang::prelude::*;
+
+#[event]
+pub struct TokenLaunched {
+    pub id: u64,
+    pub mint: Address,
+    pub amount_token: u64,
+    pub amount_quote: u64,
+}
+```
+
+Create `programs/token_creator/src/systems/launch.rs`:
+
+```rust programs/token_creator/src/systems/launch.rs
+use naclac_lang::prelude::*;
+use crate::state::launch_record::LaunchRecord;
+
+#[system]
+pub fn process_launch_record(
+    launch_record: &mut LaunchRecord,
+    creator: Address,
+    mint: Address,
+    amount_token: u64,
+    amount_quote: u64,
+) -> Result<()> {
+    launch_record.creator = creator;
+    launch_record.mint = mint;
+    launch_record.amount_token = amount_token;
+    launch_record.amount_quote = amount_quote;
+    Ok(())
+}
+```
+
+## Step 12: Implement the launch_token instruction
+
+Create `programs/token_creator/src/instructions/launch_token.rs`. This is the heart of the launchpad: it creates a mint, mints the supply, revokes mint authority, CPI-calls the AMM's `initialize`, then locks the LP shares.
+
+```rust programs/token_creator/src/instructions/launch_token.rs
+use {
+    crate::{
+        errors::LaunchpadError,
+        events::TokenLaunched,
+        state::launch_record::{LaunchMintSeeds, LaunchRecord},
+        systems::process_launch_record,
+    },
+    amm_client::{Amm, InitializeCpi, InitializeCpiAccounts},
+    naclac_lang::prelude::*,
+};
+
+#[instruction_args]
+pub struct LaunchTokenArgs {
+    pub id: u64,
+    pub decimals: u8,
+    pub amount_token_pool: u64,
+    pub amount_token_launcher: u64,
+    pub amount_quote: u64,
+}
+
+#[derive(Accounts)]
+#[instruction(args: LaunchTokenArgs)]
+pub struct LaunchToken {
+    #[account(mut)]
+    pub payer: Signer,
+
+    pub quote_mint: InterfaceAccount<Mint>,
+
+    #[account(
+        init,
+        payer = payer,
+        seeds = LaunchRecord::seeds(payer.address(), args.id),
+        bump
+    )]
+    pub launch_record: Account<LaunchRecord>,
+
+    #[account(
+        init,
+        payer = payer,
+        seeds = LaunchMintSeeds::seeds(payer.address(), args.id),
+        bump,
+        mint::decimals = args.decimals,
+        mint::authority = launch_record,
+        mint::token_program = token_program,
+    )]
+    pub mint: UncheckedAccount,
+
+    #[account(
+        init,
+        payer = payer,
+        associated_token::mint = mint,
+        associated_token::authority = payer,
+        associated_token::token_program = token_program,
+    )]
+    pub payer_token_account: UncheckedAccount,
+
+    #[account(mut)]
+    pub payer_quote_account: UncheckedAccount,
+
+    #[account(mut)]
+    pub pool_state: UncheckedAccount,
+
+    #[account(mut)]
+    pub pool_vault_a: UncheckedAccount,
+
+    #[account(mut)]
+    pub pool_vault_b: UncheckedAccount,
+
+    #[account(mut)]
+    pub pool_lp_mint: UncheckedAccount,
+
+    #[account(mut)]
+    pub payer_lp: UncheckedAccount,
+
+    pub token_program: Program<Token>,
+
+    #[account(dup)]
+    pub quote_token_program: Interface<TokenInterface>,
+
+    pub associated_token_program: Program<AssociatedToken>,
+    pub system_program: Program<System>,
+    pub amm_program: Program<Amm>,
+}
+
+fn mint_sorts_first(mint: &Address, quote_mint: &Address) -> bool {
+    let mint: &[u8] = mint.as_ref();
+    let quote_mint: &[u8] = quote_mint.as_ref();
+    mint < quote_mint
+}
+
+pub fn launch_token(ctx: Context<LaunchToken>, args: LaunchTokenArgs) -> Result {
+    let id = args.id;
+    let amount_token_pool = args.amount_token_pool;
+    let amount_token_launcher = args.amount_token_launcher;
+    let amount_quote = args.amount_quote;
+
+    let amount_token_total = amount_token_pool
+        .checked_add(amount_token_launcher)
+        .ok_or(LaunchpadError::Overflow)?;
+
+    let payer_address = ctx.accounts.payer.address();
+
+    ctx.accounts
+        .with_launch_record_signer(args, ctx.bumps.launch_record, |accounts, signer| {
+            accounts.token_program.mint_to_signed(
+                MintToAccounts {
+                    mint: &mut accounts.mint,
+                    to: &mut accounts.payer_token_account,
+                    authority: &accounts.launch_record,
+                },
+                amount_token_total,
+                signer,
+            )?;
+
+            accounts.token_program.set_authority_signed(
+                SetAuthorityAccounts {
+                    account_or_mint: &mut accounts.mint,
+                    current_authority: &accounts.launch_record,
+                },
+                AuthorityType::MintTokens,
+                None,
+                signer,
+            )
+        })?;
+
+    let new_token_side = (
+        ctx.accounts.mint.to_cpi_handle(),
+        ctx.accounts.payer_token_account.to_cpi_handle_mut(),
+        ctx.accounts.token_program.to_cpi_handle(),
+        amount_token_pool,
+    );
+    let quote_side = (
+        ctx.accounts.quote_mint.to_cpi_handle(),
+        ctx.accounts.payer_quote_account.to_cpi_handle_mut(),
+        ctx.accounts.quote_token_program.to_cpi_handle(),
+        amount_quote,
+    );
+    let (side_a, side_b) = if mint_sorts_first(
+        &ctx.accounts.mint.address(),
+        &ctx.accounts.quote_mint.address(),
+    ) {
+        (new_token_side, quote_side)
+    } else {
+        (quote_side, new_token_side)
+    };
+
+    ctx.accounts.amm_program.initialize(
+        InitializeCpiAccounts {
+            payer: ctx.accounts.payer.to_cpi_handle_mut(),
+            token_a_mint: side_a.0,
+            token_b_mint: side_b.0,
+            pool_state: ctx.accounts.pool_state.to_cpi_handle_mut(),
+            lp_mint: ctx.accounts.pool_lp_mint.to_cpi_handle_mut(),
+            vault_a: ctx.accounts.pool_vault_a.to_cpi_handle_mut(),
+            vault_b: ctx.accounts.pool_vault_b.to_cpi_handle_mut(),
+            depositor_token_a: side_a.1,
+            depositor_token_b: side_b.1,
+            depositor_lp: ctx.accounts.payer_lp.to_cpi_handle_mut(),
+            token_program_a: side_a.2,
+            token_program_b: side_b.2,
+            lp_token_program: ctx.accounts.token_program.to_cpi_handle(),
+            associated_token_program: ctx.accounts.associated_token_program.to_cpi_handle(),
+            system_program: ctx.accounts.system_program.to_cpi_handle(),
+        },
+        id,
+        side_a.3,
+        side_b.3,
+    )?;
+
+    ctx.accounts.token_program.set_authority(
+        SetAuthorityAccounts {
+            account_or_mint: &mut ctx.accounts.payer_lp,
+            current_authority: &ctx.accounts.payer,
+        },
+        AuthorityType::AccountOwner,
+        Some(&ctx.accounts.launch_record.address()),
+    )?;
+
+    process_launch_record(
+        &mut ctx.accounts.launch_record,
+        payer_address,
+        ctx.accounts.mint.address(),
+        amount_token_pool,
+        amount_quote,
+    )?;
+
+    emit!(TokenLaunched {
+        id,
+        mint: ctx.accounts.mint.address(),
+        amount_token: amount_token_pool,
+        amount_quote,
+    });
+
+    Ok(())
+}
+```
+
+The `amm_program.initialize` call is a CPI into the AMM through the generated `amm-client` crate. The `InitializeCpiAccounts` struct and `InitializeCpi` trait are produced by `naclac generate` from the AMM's IDL.
+
+## Step 13: Wire the token creator program module
+
+Create `programs/token_creator/src/instructions/mod.rs`:
+
+```rust programs/token_creator/src/instructions/mod.rs
+pub mod launch_token;
+pub use launch_token::*;
+```
+
+Create the token creator entry point in `programs/token_creator/src/lib.rs`:
+
+```rust programs/token_creator/src/lib.rs
+#![no_std]
+
+use {instructions::*, naclac_lang::prelude::*};
+
+declare_id!("BXzs8zHVJBk7EwgBkpbTXsFq7RMZahhGduehdJd49hg4");
+
+pub mod constants;
+pub mod errors;
+pub mod events;
+pub mod instructions;
+pub mod state;
+pub mod systems;
+
+#[program]
+pub mod token_creator {
+    pub fn launch_token(ctx: Context<LaunchToken>, args: LaunchTokenArgs) -> Result {
+        launch_token::launch_token(ctx, args)
+    }
+}
+```
+
+## Step 14: Build and test
+
+Build the workspace to generate the IDL and client SDKs:
+
+```bash
+naclac build
+```
+
+This compiles both programs, generates each IDL under `artifacts/idl/`, and generates Rust and TypeScript clients under `artifacts/clients/`. Only after `amm-client` exists can `token_creator` compile its dependency on it.
+
+### AMM integration tests
+
+The AMM test lives in `programs/amm/tests/amm_test.rs`. Here is a condensed version that demonstrates the full lifecycle:
+
+```rust programs/amm/tests/amm_test.rs
+use {
+    amm_client::{
+        get_pool_state_pda,
+        instructions::{
+            build_add_liquidity, build_initialize, build_remove_liquidity, build_swap,
+            AddLiquidityAccounts, InitializeAccounts, RemoveLiquidityAccounts, SwapAccounts,
+        },
+        types::PROGRAM_ID as AMM_PROGRAM_ID,
+    },
+    naclac_client::{
+        utils::{
+            create_ata_with_program, create_mint_with_program, load_node_wallet,
+            mint_to_with_program, ASSOCIATED_TOKEN_PROGRAM_ID, SYSTEM_PROGRAM_ID,
+            TOKEN_PROGRAM_ID,
+        },
+        *,
+    },
+};
+
+const SEED_AMOUNT_A: u64 = 2_000_000_000;
+const SEED_AMOUNT_B: u64 = 4_000_000_000;
+
+#[test]
+fn test_amm_full_lifecycle() {
+    let payer = load_node_wallet().expect("Failed to load local Solana keypair");
+    let provider = NaclacProvider::new("litesvm", payer).expect("Failed to construct NaclacProvider");
+
+    // Create two mints in ascending address order
+    let (lo_signer, hi_signer) = sorted_signers();
+    create_mint_with_program(&provider, &lo_signer, &provider.payer.address(), 6, &TOKEN_PROGRAM_ID)
+        .unwrap();
+    create_mint_with_program(&provider, &hi_signer, &provider.payer.address(), 6, &TOKEN_PROGRAM_ID)
+        .unwrap();
+
+    let lo = fund_mint(&provider, lo_signer.address(), TOKEN_PROGRAM_ID);
+    let hi = fund_mint(&provider, hi_signer.address(), TOKEN_PROGRAM_ID);
+
+    let user = provider.payer.address();
+    let (pool_state, _bump) = get_pool_state_pda(&AMM_PROGRAM_ID, &lo.address, &hi.address, 0);
+    // ... derive lp_mint, vault_a, vault_b, user_lp ...
+
+    // Initialize
+    build_initialize(
+        &provider, AMM_PROGRAM_ID, 0, SEED_AMOUNT_A, SEED_AMOUNT_B,
+        InitializeAccounts {
+            payer: user,
+            token_a_mint: lo.address,
+            token_b_mint: hi.address,
+            pool_state,
+            // ... remaining accounts ...
+            lp_token_program: TOKEN_PROGRAM_ID,
+            associated_token_program: ASSOCIATED_TOKEN_PROGRAM_ID,
+            system_program: SYSTEM_PROGRAM_ID,
+        },
+    )
+    .send_and_confirm()
+    .unwrap();
+
+    // Add liquidity
+    build_add_liquidity(
+        &provider, AMM_PROGRAM_ID, 500_000_000, 1_000_000_000, 707_106_781,
+        // ... accounts ...
+    )
+    .send_and_confirm()
+    .unwrap();
+
+    // Swap A for B
+    build_swap(
+        &provider, AMM_PROGRAM_ID, 100_000_000, 1,
+        // ... accounts ...
+    )
+    .send_and_confirm()
+    .unwrap();
+
+    // Remove liquidity
+    build_remove_liquidity(
+        &provider, AMM_PROGRAM_ID, 500_000_000, 1, 1,
+        // ... accounts ...
+    )
+    .send_and_confirm()
+    .unwrap();
+}
+```
+
+Run the AMM tests:
+
+```bash
+naclac test -r --program amm
+```
+
+### Token creator integration tests
+
+The token creator test lives in `programs/token_creator/tests/launchpad_test.rs`. Here is a condensed version:
+
+```rust programs/token_creator/tests/launchpad_test.rs
+use {
+    amm_client::types::PROGRAM_ID as AMM_PROGRAM_ID,
+    naclac_client::{
+        utils::{
+            create_ata_with_program, create_mint_with_program, load_node_wallet,
+            mint_to_with_program, ASSOCIATED_TOKEN_PROGRAM_ID, SYSTEM_PROGRAM_ID,
+            TOKEN_PROGRAM_ID,
+        },
+        *,
+    },
+    token_creator_client::{
+        instructions::{build_launch_token, LaunchTokenAccounts},
+        state::{fetch_launch_record, LaunchRecord},
+        types::{LaunchTokenArgs, PROGRAM_ID as CREATOR_PROGRAM_ID},
+    },
+};
+
+const DECIMALS: u8 = 6;
+const AMOUNT_TOKEN_POOL: u64 = 1_000_000_000;
+const AMOUNT_TOKEN_LAUNCHER: u64 = 500_000_000;
+const AMOUNT_QUOTE: u64 = 2_000_000_000;
+
+#[test]
+fn test_launchpad_full_lifecycle() {
+    let payer = load_node_wallet().expect("Failed to load local Solana keypair");
+    let provider = NaclacProvider::new("litesvm", payer).expect("Failed to construct NaclacProvider");
+    let owner = provider.payer.address();
+
+    // Create and fund quote mint
+    let quote_signer = Keypair::new();
+    create_mint_with_program(&provider, &quote_signer, &owner, DECIMALS, &TOKEN_PROGRAM_ID).unwrap();
+    let payer_quote_account = create_ata_with_program(&provider, &quote_signer.address(), &owner, &TOKEN_PROGRAM_ID).unwrap();
+    mint_to_with_program(&provider, &quote_signer.address(), &payer_quote_account, &provider.payer, 10_000_000_000, &TOKEN_PROGRAM_ID).unwrap();
+
+    // Derive launch addresses
+    let id = 0u64;
+    let (launch_record, _bump) = Address::find_program_address(
+        &[b"launch", owner.as_ref(), &id.to_le_bytes()],
+        &CREATOR_PROGRAM_ID,
+    );
+    let (mint, _bump) = Address::find_program_address(
+        &[b"mint", owner.as_ref(), &id.to_le_bytes()],
+        &CREATOR_PROGRAM_ID,
+    );
+    let (payer_token_account, _bump) = Address::find_program_address(
+        &[owner.as_ref(), TOKEN_PROGRAM_ID.as_ref(), mint.as_ref()],
+        &ASSOCIATED_TOKEN_PROGRAM_ID,
+    );
+    let (pool_state, _bump) = amm_client::get_pool_state_pda(&AMM_PROGRAM_ID, &mint, &quote_signer.address(), id);
+    // ... derive vault_a, vault_b, lp_mint, payer_lp ...
+
+    let meta = build_launch_token(
+        &provider,
+        CREATOR_PROGRAM_ID,
+        LaunchTokenArgs {
+            id,
+            decimals: DECIMALS,
+            amount_token_pool: AMOUNT_TOKEN_POOL,
+            amount_token_launcher: AMOUNT_TOKEN_LAUNCHER,
+            amount_quote: AMOUNT_QUOTE,
+        },
+        LaunchTokenAccounts {
+            payer: owner,
+            quote_mint: quote_signer.address(),
+            launch_record,
+            mint,
+            payer_token_account,
+            payer_quote_account,
+            pool_state,
+            // ... remaining accounts ...
+            amm_program: AMM_PROGRAM_ID,
+        },
+    )
+    .send_and_confirm()
+    .expect("Failed to launch the token");
+
+    // Verify state
+    let record: LaunchRecord = fetch_launch_record(&provider, &launch_record).unwrap();
+    assert_eq!(record.creator, owner);
+    assert_eq!(record.mint, mint);
+    assert_eq!(record.amount_token, AMOUNT_TOKEN_POOL);
+    assert_eq!(record.amount_quote, AMOUNT_QUOTE);
+
+    let mint_account: Mint = AccountFetcher::new(&provider).fetch(&mint).unwrap();
+    assert_eq!(mint_account.supply(), AMOUNT_TOKEN_POOL + AMOUNT_TOKEN_LAUNCHER);
+    // Mint authority must be revoked
+    assert_eq!(mint_account.0[0..4], [0u8; 4]);
+}
+```
+
+Run the token creator tests:
+
+```bash
+naclac test -r --program token_creator
+```
+
+## Compute unit summary
+
+The AMM and launchpad are profiled in `cu.md`. Representative CU counts from a LiteSVM run with all PDAs at bump 255 are:
+
+| Instruction | Compute Units |
+| --- | --- |
+| `amm::initialize` | ~11,800 |
+| `amm::add_liquidity` | ~4,900 |
+| `amm::swap` | ~3,900 |
+| `amm::remove_liquidity` | ~5,000 |
+| `token_creator::launch_token` | ~19,800 |
+
+The launch transaction is the most expensive because it bundles mint creation, mint-to, authority revocation, the AMM initialize CPI, LP account reassignment, and launch-record writing into a single instruction. The AMM instructions are comparatively cheap because they use bytemuck zero-copy layouts and Pinocchio's lightweight CPI paths.
+
+When a PDA search does not end on its first attempt (bump below 255), the `initialize` instruction costs a few hundred extra compute units because the program must hash additional seed combinations.
+
+## Summary
+
+You built a launchpad with:
+
+- An AMM pool state PDA with reusable seed structs for vaults and the LP mint
+- `#[system]` math routines with compile-time error mapping and proptest coverage
+- Four AMM instructions using token account constraints, `transfer_checked`, `mint_to_signed`, and `burn`
+- A token creator that CPI-calls the AMM through a generated `amm-client` crate
+- LP share locking by reassigning the LP token account to an immutable `launch_record` PDA
+- Full Rust integration tests covering lifecycle, slippage, error paths, and Token-2022 compatibility
+
+## Next steps
+
+- Learn more about [Systems](/concepts/systems) for safe on-chain calculations
+- Read the [CPI guide](/concepts/cpi) to understand cross-program invocation in depth
+- Explore [Zero-copy layouts](/zero-copy/account-layout) to see how bytemuck reduces deserialization cost
+- See the [Token programs guide](/guides/tokens) for Token-2022 extension support
+- Try the [Escrow tutorial](/tutorials/build-an-escrow) for a simpler two-party token swap

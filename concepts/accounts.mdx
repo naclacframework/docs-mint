@@ -56,6 +56,15 @@ pub struct Initialize {
 }
 ```
 
+<Note>
+  SPL token account types like `Mint` and `TokenAccount` require the `token` feature on `naclac-lang`. `Token`, `Token2022`, `TokenInterface`, and `AssociatedToken` are always available in the core prelude.
+
+  ```toml
+  [dependencies]
+  naclac-lang = { version = "0.1.0", features = ["token"] }
+  ```
+</Note>
+
 ### `Interface<T>` and `InterfaceAccount<T>`
 
 `Interface<T>` accepts any executable program whose ID is in `T::ids()`. `InterfaceAccount<T>` accepts an account owned by any of the programs listed in `T::OWNERS`, after validating the account's layout through `ValidateInterfaceLayout`. These are used for SPL token interop: `TokenInterface` resolves to either the Token Program or Token-2022.
@@ -86,7 +95,9 @@ The unified 32-byte address type. On the Solana backend it is a re-export of `so
 
 ```rust core/src/prelude.rs
 pub use solana_address::Address;
+
 // (pinocchio branch)
+#[repr(transparent)]
 pub struct Address(pub [u8; 32]);
 ```
 

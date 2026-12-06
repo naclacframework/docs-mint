@@ -40,15 +40,17 @@ Then run the CLI command.
 naclac generate idl
 ```
 
+This regenerates only the IDL JSON. To regenerate clients too, use `naclac generate client` or `naclac generate` without arguments.
+
 Naclac compiles your program as an `rlib` with `idl-build` enabled, links a small runner that calls `__naclac_print_idl()`, and writes the output to `artifacts/idl/<program>.json`. The IDL reflects the exact types and layouts the compiled program uses, not a secondary parser.
 
-You can also regenerate the IDL as part of a full build.
+You can also regenerate the IDL and clients together as part of a full build.
 
 ```bash
 naclac build
 ```
 
-After a successful `cargo build-sbf`, `naclac build` calls the same IDL generation logic and then proceeds to client generation.
+After a successful `cargo build-sbf`, `naclac build` regenerates the IDL and then proceeds to client generation.
 
 ## How the IDL is used by clients
 
@@ -63,13 +65,29 @@ The Rust client generator reads the IDL and emits:
 
 The CPI trait lets one Naclac program invoke another with compile-time type safety. See [CPI](/concepts/cpi) for details.
 
+The generated Rust client's `Cargo.toml` is structured with feature flags that match the program's runtime and layout:
+
+```toml Cargo.toml
+[features]
+default = ["offchain"]
+offchain = ["dep:naclac-client"]
+cpi = ["dep:naclac-lang"]
+solana = ["naclac-lang?/solana"]
+pinocchio = ["naclac-lang?/pinocchio"]
+bytemuck = ["naclac-lang?/bytemuck"]
+borsh = ["naclac-lang?/borsh"]
+wincode = ["naclac-lang?/wincode"]
+```
+
+Use `offchain` for tests and CLI tools, and `cpi` (without `naclac-client`) when the client is consumed by another on-chain program.
+
 ### Auto-generated TypeScript client
 
 The TypeScript generator emits a kit-flavored SDK with:
 
 - Typed instruction builders (`program.methods.initialize().rpc()`)
 - Account fetchers (`program.account.Counter.fetch(address)`)
-- Event listeners (`program.addEventListener(...)`) and wait helpers (`client.waitForCounterIncremented(...)`)
+- Event listeners (`program.addEventListener(...)`) and wait helpers (`client.waitForEventName({ timeoutMs: 10000 })`)
 - PDA resolution helpers
 
 ### Dynamic IDL usage
@@ -92,12 +110,12 @@ See [On-chain metadata](/guides/on-chain-metadata) for the upload workflow and s
 
 ## IDL crate internals
 
-The `naclac-idl` crate provides the Rust definitions for every IDL shape, plus the serialization logic. Key modules include:
+The `naclac-idl` crate provides the Rust definitions for every IDL shape, plus serialization and conversion logic. Key modules include:
 
 - `idl_build`: the `NaclacIdlBuild` trait that `#[account]`, `#[event]`, and `#[defined_type]` implement under the `idl-build` feature
-- `idl_type`: helpers for mapping Rust types to IDL type descriptions
+- `idl_type`: the `NaclacIdlType` trait and helpers for mapping Rust types to IDL type descriptions
 - `program_metadata`: the on-chain Program Metadata Program client for IDL uploads
-- `registry`: the inventory-based collector that assembles fragments into the final IDL
-- `converter`: utilities for canonicalizing and pretty-printing the JSON output
+- `registry`: the inventory-based collector that assembles fragments into the final IDL under `idl-build`
+- `converter`: utilities for converting between on-chain and local IDL representations
 
 The IDL JSON preserves field order and collapses simple arrays onto single lines while keeping nested definitions readable. This format is designed for clean diffs in version control.

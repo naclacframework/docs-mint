@@ -66,19 +66,25 @@ This guide walks you through creating a new Naclac workspace, building the defau
   <Step title="Run tests">
     Naclac supports both Rust and TypeScript test suites.
 
-    Run the Rust tests (default):
+    Run the Rust test suite:
 
     ```bash
-    naclac test --rust
+    naclac test
+    ```
+
+    Or explicitly with the Rust flag:
+
+    ```bash
+    naclac test -r
     ```
 
     Run the TypeScript tests:
 
     ```bash
-    naclac test --node
+    naclac test -n
     ```
 
-    Build and deploy before testing:
+    Build and deploy before running tests:
 
     ```bash
     naclac test --all
@@ -139,6 +145,7 @@ When you do not pass `--empty`, the generated program contains:
 - **`systems/math.rs`** with `process_increment`.
 - **`events.rs`** with a `CounterIncremented` event.
 - **`errors.rs`** with a `CounterError` enum.
+- **`constants.rs`** with the counter seed.
 - A Rust integration test using `naclac-client` with the LiteSVM backend.
 - A TypeScript test using the generated client for Solana Kit or Legacy Web3.js.
 
