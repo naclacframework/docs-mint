@@ -1,47 +1,149 @@
 ---
 title: "Quickstart"
-description: "Begin with a guide on the fastest path to a successful outcome"
+description: "Scaffold a Naclac workspace, build a counter program, run tests, and deploy it to a cluster."
 ---
 
-Describe how someone begins using your product. What is the first thing they need to do? Are there any prerequisites?
-
-A quickstart should take someone from zero to using your product. They'll get a quick win and a sense of what they can accomplish.
-
-## Prerequisites
-
-Before you begin, you must have:
-
-- Requirement one (for example, Node.js 18+, a free account, an API key)
-- Requirement two (for example, a compatible device, a compatible browser, a compatible operating system)
-
-## Get started
+This guide walks you through creating a new Naclac workspace, building the default counter example, running Rust and TypeScript tests, and deploying your program to a cluster.
 
 <Steps>
-  <Step title="Install">
-    Describe how to install your product or sign up.
+  <Step title="Initialize a workspace">
+    Run `naclac init` with the name of your project. By default it scaffolds a counter example with the Pinocchio runtime and bytemuck layout.
 
     ```bash
-    npm install your-package
+    naclac init my_project
+    ```
+
+    The CLI prompts you for:
+
+    - Execution runtime: **Pinocchio** (default, no_std) or **Solana** (standard SDK).
+    - Account data layout: **Bytemuck**, **Wincode**, or **Borsh** (Solana only).
+    - TypeScript client framework: **Solana Kit** (modern `@solana/kit`) or **Legacy Web3.js** (classic `@solana/web3.js`).
+    - Package manager: detected automatically in the order pnpm, npm (yarn and bun require `--pm`).
+
+    You can skip the prompts by passing flags:
+
+    ```bash
+    naclac init my_project --runtime pinocchio --mode bytemuck --ts kit --pm pnpm
+    ```
+
+    Additional options:
+
+    - `--no-install`: Skip installing Node dependencies.
+    - `--no-git`: Skip initializing a git repository.
+    - `--empty`: Create a program with no instructions instead of the counter example.
+    - `--framework-path <path>`: Build against a local checkout of the framework instead of published packages.
+
+    Generated output:
+
+    - `Naclac.toml` (workspace configuration)
+    - `Cargo.toml` (workspace manifest)
+    - `package.json` and `tsconfig.json` (Node toolchain)
+    - `programs/<name>/src/` with `lib.rs`, `state/`, `instructions/`, `systems/`, `events.rs`, `errors.rs`, `constants.rs`
+    - Rust tests in `programs/<name>/tests/`
+    - TypeScript tests in `tests/<name>.test.ts`
+    - `artifacts/deploy/<name>-keypair.json` (program keypair)
+  </Step>
+  <Step title="Build the program">
+    From inside the workspace directory, build the SBF binary and generate the IDL:
+
+    ```bash
+    cd my_project
+    naclac build
+    ```
+
+    You can build a specific program with `-p`:
+
+    ```bash
+    naclac build -p counter
+    ```
+
+    or pass extra flags directly to `cargo build-sbf` after `--`:
+
+    ```bash
+    naclac build -- --dump
     ```
   </Step>
-  <Step title="Configure">
-    Describe any setup or configuration needed before first use.
+  <Step title="Run tests">
+    Naclac supports both Rust and TypeScript test suites.
+
+    Run the Rust tests (default):
 
     ```bash
-    your-cli init
+    naclac test --rust
+    ```
+
+    Run the TypeScript tests:
+
+    ```bash
+    naclac test --node
+    ```
+
+    Build and deploy before testing:
+
+    ```bash
+    naclac test --all
+    ```
+
+    Stream full test output instead of the spinner:
+
+    ```bash
+    naclac test --show-output
     ```
   </Step>
-  <Step title="Run it">
-    Show the first thing a user does to see it working.
+  <Step title="Airdrop SOL">
+    If you are working on devnet or localnet, fund your wallet:
 
     ```bash
-    your-cli start
+    naclac airdrop 2.0
+    ```
+  </Step>
+  <Step title="Deploy">
+    Make sure your program address and cluster are configured in `Naclac.toml`:
+
+    ```toml
+    [programs.devnet]
+    counter = "<your-program-id>"
+    
+    [provider]
+    cluster = "devnet"
+    wallet = "~/.config/solana/id.json"
+    ```
+
+    Deploy the program and upload its IDL:
+
+    ```bash
+    naclac deploy
+    ```
+
+    Deploy without updating the on-chain IDL:
+
+    ```bash
+    naclac deploy --no-idl
+    ```
+
+    Force an IDL update even if the on-chain data is identical:
+
+    ```bash
+    naclac deploy --force-idl
     ```
   </Step>
 </Steps>
 
-<Tip>
-  Give people a way to get help. This could be a link to a support page, a chat with a customer support agent, or a forum for your product.
+## What is in the counter example
 
-  Example: Need help? Reach out to us at [support@yourcompany.com](mailto:support@yourcompany.com).
-</Tip>
+When you do not pass `--empty`, the generated program contains:
+
+- **`state/counter.rs`** with a `#[account]` struct and PDA seeds.
+- **`instructions/initialize.rs`** that creates the counter account.
+- **`instructions/increment.rs`** that calls a `#[system]` function and emits an event.
+- **`systems/math.rs`** with `process_increment`.
+- **`events.rs`** with a `CounterIncremented` event.
+- **`errors.rs`** with a `CounterError` enum.
+- A Rust integration test using `naclac-client` with the LiteSVM backend.
+- A TypeScript test using the generated client for Solana Kit or Legacy Web3.js.
+
+## Next steps
+
+- Read about [project structure](/project-structure) to understand the layout of a Naclac workspace.
+- Explore the [programs](/concepts/programs) concept to learn how `#[program]` and account constraints work.
+- Dive into the [CLI overview](/cli/overview) for every available command.

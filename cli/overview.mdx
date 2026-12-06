@@ -1,0 +1,75 @@
+---
+title: "CLI overview"
+description: "The naclac CLI manages Naclac workspaces: build, generate, deploy, test, and maintain Solana programs from a single tool."
+sidebarTitle: "Overview"
+---
+
+The `naclac` command-line tool is the single entry point for every Naclac workspace. It scaffolds new projects, compiles on-chain programs, generates typed client SDKs, deploys to Solana clusters, runs tests, and manages on-chain metadata.
+
+## Installation
+
+If you haven't installed the CLI yet, follow the steps in [Installation](/installation). You can also manage multiple versions with [nacvm](/cli/nacvm), the Naclac Version Manager.
+
+## Global patterns
+
+Several conventions apply across most commands.
+
+### Selecting programs
+
+Many commands accept a program name as a positional argument or with repeated `-p` flags:
+
+```bash
+naclac build counter
+naclac build -p counter -p escrow
+naclac deploy -p counter
+```
+
+When no program is specified, the command acts on every program listed in the `[programs.<cluster>]` table of `Naclac.toml`.
+
+### Names vs addresses
+
+Cluster commands such as `deploy`, `upgrade`, `idl`, and `verify` resolve program names against the `[programs.<cluster>]` table. If you pass an address instead of a name, it is used as-is. If a name isn't found in the table, the CLI exits with an error.
+
+### --show-output
+
+Commands that invoke external tools (cargo, solana, test runners) hide their raw output by default and show a summarized spinner. Pass `--show-output` to stream the underlying tool's stdout and stderr directly:
+
+```bash
+naclac build --show-output
+naclac test --show-output
+naclac check --show-output
+```
+
+### Cluster and wallet
+
+Commands that talk to a cluster read `cluster` and `wallet` from the `[provider]` section of `Naclac.toml`. The cluster determines which `[programs.<cluster>]` table is used.
+
+## Commands
+
+| Command | Description |
+| --- | --- |
+| [init](/cli/commands#init) | Initialize a new Naclac workspace |
+| [add](/cli/commands#add) | Add a new program to an existing workspace |
+| [build](/cli/commands#build) | Compile SBF binaries and generate the IDL |
+| [generate](/cli/commands#generate) | Regenerate the IDL and/or client SDKs |
+| [deploy](/cli/commands#deploy) | Deploy programs to the configured cluster |
+| [test](/cli/commands#test) | Run Rust or Node test suites |
+| [account](/cli/commands#account) | Fetch and deserialize an on-chain account |
+| [keygen](/cli/commands#keygen) | Grind a vanity keypair |
+| [upgrade](/cli/commands#upgrade) | Upgrade a deployed program |
+| [idl](/cli/commands#idl) | Manage on-chain IDL metadata |
+| [security](/cli/commands#security) | Upload program security metadata |
+| [verify](/cli/commands#verify) | Verify determinism against an on-chain program |
+| [doctor](/cli/commands#doctor) | Check the environment for required dependencies |
+| [clean](/cli/commands#clean) | Remove build output |
+| [airdrop](/cli/commands#airdrop) | Airdrop SOL to the configured wallet |
+| [logs](/cli/commands#logs) | Tail program or cluster logs |
+| [expand](/cli/commands#expand) | Expand macros with cargo-expand |
+| [profile](/cli/commands#profile) | Profile compute unit usage from tests |
+| [check](/cli/commands#check) | Run cargo clippy against programs |
+
+## Next steps
+
+- Read the full command reference in [Commands](/cli/commands).
+- Learn how Naclac.toml drives CLI behavior in [Naclac.toml](/cli/naclac-toml).
+- Manage multiple CLI versions with [nacvm](/cli/nacvm).

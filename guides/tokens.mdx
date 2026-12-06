@@ -1,0 +1,162 @@
+---
+title: "Token programs"
+description: "Use Naclac's token feature to interact with SPL Token, Token-2022, and associated token accounts via constraints and CPI helpers."
+sidebarTitle: "Tokens"
+---
+
+Naclac's `token` feature gives you declarative account constraints and type-safe CPI helpers for SPL Token, Token-2022, and the Associated Token Program. Enable it in `naclac-lang` (it is on by default under the `pinocchio` and `solana` features) and import everything through the prelude.
+
+```rust
+use naclac_lang::prelude::*;
+```
+
+## Supported token programs
+
+The `naclac-token` crate supports both runtimes:
+
+| Runtime | Token program crates |
+| --- | --- |
+| `solana` | `spl-token`, `spl-token-2022`, `spl-associated-token-account` |
+| `pinocchio` | `pinocchio-token`, `pinocchio-token-2022`, `pinocchio-associated-token-account` |
+
+Both backends share the same public API, so switching runtimes does not change your program code.
+
+## Token account constraints
+
+You can validate a token account directly inside `#[derive(Accounts)]` using the `token::` and `mint::` namespaces. These constraints read the raw SPL layout, so they work even on `UncheckedAccount` fields.
+
+```rust programs/escrow/src/instructions/make.rs
+#[derive(Accounts)]
+#[instruction(id: u64)]
+pub struct Make {
+    #[account(mut)]
+    pub maker: Signer,
+    pub mint_a: Account<Mint>,
+    #[account(
+        mut,
+        token::mint = mint_a,
+        token::authority = escrow_state,
+    )]
+    pub vault_token_account: Account<TokenAccount>,
+    #[account(
+        mut,
+        token::mint = mint_a,
+        token::authority = maker,
+    )]
+    pub maker_token_account_a: Account<TokenAccount>,
+    pub token_program: Program<Token>,
+}
+```
+
+`token::mint` checks that the account's stored mint matches the given account. `token::authority` checks the stored owner. You can also name a specific token program with `token::token_program = <account>`.
+
+## Creating tokens and ATAs with `init`
+
+Naclac can create a mint or an associated token account for you through a CPI at initialization time. Targets are plain `UncheckedAccount` because the SPL programs create them, not Naclac:
+
+```rust tests/token/variants/pin/src/instructions/create_mint.rs
+#[derive(Accounts)]
+#[instruction(id: u64, decimals: u8)]
+pub struct CreateMint {
+    #[account(mut)]
+    pub payer: Signer,
+    #[account(
+        init,
+        payer = payer,
+        seeds = [SEED_MINT, &id.to_le_bytes()],
+        bump,
+        mint::decimals = decimals,
+        mint::authority = mint_authority,
+    )]
+    pub mint: UncheckedAccount,
+    pub mint_authority: Account<MintAuthority>,
+    pub token_program: Program<Token>,
+    pub system_program: Program<System>,
+}
+```
+
+```rust tests/token/variants/pin/src/instructions/create_ata.rs
+#[derive(Accounts)]
+pub struct CreateAssociatedTokenAccount {
+    #[account(mut)]
+    pub payer: Signer,
+    pub owner: UncheckedAccount,
+    pub mint: Account<Mint>,
+    #[account(
+        init,
+        payer = payer,
+        associated_token::mint = mint,
+        associated_token::authority = owner,
+    )]
+    pub associated_token: UncheckedAccount,
+    pub system_program: Program<System>,
+    pub token_program: Program<Token>,
+    pub associated_token_program: Program<AssociatedToken>,
+}
+```
+
+## Token CPI helpers
+
+The `TokenCpi` trait exposes every standard token instruction as a method on the token program field. Use the `*Accounts` bundles to pass targets and let Naclac handle the CPI layout.
+
+```rust tests/token/variants/pin/src/instructions/transfer_tokens.rs
+pub fn transfer_tokens(ctx: Context<TransferTokens>, amount: u64) -> Result {
+    let bump = ctx.accounts.mint_authority.bump;
+    let bump_seed = [bump];
+    let signer_seeds = naclac_lang::prelude::SignerSeeds::new([SEED_MINT_AUTHORITY, &bump_seed]);
+    let signer = &[signer_seeds.signer()];
+    let decimals = ctx.accounts.mint.decimals();
+
+    ctx.accounts.token_program.transfer_checked_signed(
+        TransferCheckedAccounts {
+            from: &mut ctx.accounts.from,
+            mint: &ctx.accounts.mint,
+            to: &mut ctx.accounts.to,
+            authority: &ctx.accounts.mint_authority,
+        },
+        amount,
+        decimals,
+        signer,
+    )?;
+    Ok(())
+}
+```
+
+Available methods include `transfer_checked`, `transfer_checked_signed`, `mint_to`, `mint_to_signed`, `burn`, `burn_signed`, `close_account`, `approve`, `revoke`, `freeze_account`, `thaw_account`, `set_authority`, `sync_native`, and `initialize_account`.
+
+## Token-2022 and extensions
+
+Use `Program<Token2022>` or `Interface<TokenInterface>` to target Token-2022. The `naclac-token` extensions module exposes CPI helpers for every Token-2022 extension: transfer fees, transfer hooks, interest-bearing mints, memo transfers, permanent delegates, non-transferable mints, CPI guard, default account state, group pointers, metadata pointers, pausable, permissioned burn, scaled UI amount, immutable owner, mint close authority, and token metadata.
+
+```rust
+use naclac_lang::prelude::*;
+
+// Mint with a transfer fee config
+#[account(
+    init,
+    payer = payer,
+    mint::decimals = 6,
+    mint::authority = authority,
+    extensions::transfer_fee::config = TransferFeeConfig { ... },
+)]
+pub mint: UncheckedAccount,
+```
+
+## Interface accounts for multi-program tokens
+
+When an instruction should accept both Token and Token-2022, use `InterfaceAccount<TokenAccount>` or `InterfaceAccount<Mint>`:
+
+```rust examples/token-vault/programs/token_vault/src/instructions/deposit.rs
+pub struct Deposit {
+    pub mint: InterfaceAccount<Mint>,
+    #[account(mut)]
+    pub vault_token_account: Account<TokenAccount>,
+    pub token_program: Interface<TokenInterface>,
+}
+```
+
+## Next steps
+
+- Learn how to build [Metaplex Core NFTs](/guides/metadata)
+- See the full token test suite in [tests/token](https://github.com/naclacframework/naclac-fw/tree/pending/tests/token)
+- Explore the [token-vault example](https://github.com/naclacframework/naclac-fw/tree/pending/examples/token-vault)

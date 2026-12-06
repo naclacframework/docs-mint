@@ -1,0 +1,103 @@
+---
+title: "IDL"
+description: "Generate, structure, and consume Interface Definition Language metadata for Naclac programs."
+sidebarTitle: "IDL"
+---
+
+Every Naclac program produces a JSON IDL that describes its instructions, accounts, events, errors, constants, and defined types. The IDL is the contract between your on-chain program and every off-chain client, whether auto-generated or dynamic.
+
+## What the IDL contains
+
+The IDL is a single JSON object with these top-level fields:
+
+| Field | Description |
+| --- | --- |
+| `address` | The program's `declare_id!` address |
+| `metadata` | Name, version, description, and serialization mode (`borsh`, `wincode`, or `bytemuck`) |
+| `instructions` | Every handler with its discriminator, accounts, and arguments |
+| `accounts` | Every `#[account]` struct with its discriminator and fields |
+| `events` | Every `#[event]` struct with its discriminator and fields |
+| `errors` | Every `#[error_code]` variant with its code and message |
+| `constants` | Every `#[constant]` value with its type and literal |
+| `definedTypes` | Reusable structs and enums declared with `#[defined_type]` |
+| `pdas` | Top-level PDA definitions with seed schemas |
+| `eventCpiTag` | The reserved dispatch tag for `#[event_cpi]` instructions, if any |
+
+Account, event, and instruction discriminators default to `sha256("account:Name")[..8]`, `sha256("event:Name")[..8]`, and `sha256("global:name")[..8]` respectively. You can override any of them with the `discriminator = [...]` attribute.
+
+## Generating the IDL
+
+Add the `idl-build` feature to your program's `Cargo.toml`.
+
+```toml Cargo.toml
+[features]
+idl-build = ["naclac-lang/idl-build"]
+```
+
+Then run the CLI command.
+
+```bash
+naclac generate idl
+```
+
+Naclac compiles your program as an `rlib` with `idl-build` enabled, links a small runner that calls `__naclac_print_idl()`, and writes the output to `artifacts/idl/<program>.json`. The IDL reflects the exact types and layouts the compiled program uses, not a secondary parser.
+
+You can also regenerate the IDL as part of a full build.
+
+```bash
+naclac build
+```
+
+After a successful `cargo build-sbf`, `naclac build` calls the same IDL generation logic and then proceeds to client generation.
+
+## How the IDL is used by clients
+
+### Auto-generated Rust client
+
+The Rust client generator reads the IDL and emits:
+
+- An `Accounts` struct for every instruction
+- A builder function for every instruction
+- A `Cpi` trait for every instruction (under the `cpi` feature)
+- Type definitions for accounts, events, errors, and defined types
+
+The CPI trait lets one Naclac program invoke another with compile-time type safety. See [CPI](/concepts/cpi) for details.
+
+### Auto-generated TypeScript client
+
+The TypeScript generator emits a kit-flavored SDK with:
+
+- Typed instruction builders (`program.methods.initialize().rpc()`)
+- Account fetchers (`program.account.Counter.fetch(address)`)
+- Event listeners (`program.addEventListener(...)`) and wait helpers (`client.waitForCounterIncremented(...)`)
+- PDA resolution helpers
+
+### Dynamic IDL usage
+
+You can also use `@naclac/client` with a raw IDL, even for programs built in other frameworks.
+
+```typescript
+import * as naclac from "@naclac/client";
+import { IDL } from "../artifacts/idl/my_program";
+
+const program = new naclac.Program(IDL, provider);
+const sig = await program.methods.initialize().accounts({ payer: wallet.address }).rpc();
+```
+
+## On-chain IDL linking
+
+For programs that want their IDL discoverable on-chain, Naclac supports uploading the IDL and a `security.json` metadata file through Solana's Program Metadata Program. This links the IDL to the program address so explorers and clients can resolve it without off-chain file access.
+
+See [On-chain metadata](/guides/on-chain-metadata) for the upload workflow and security.json schema.
+
+## IDL crate internals
+
+The `naclac-idl` crate provides the Rust definitions for every IDL shape, plus the serialization logic. Key modules include:
+
+- `idl_build`: the `NaclacIdlBuild` trait that `#[account]`, `#[event]`, and `#[defined_type]` implement under the `idl-build` feature
+- `idl_type`: helpers for mapping Rust types to IDL type descriptions
+- `program_metadata`: the on-chain Program Metadata Program client for IDL uploads
+- `registry`: the inventory-based collector that assembles fragments into the final IDL
+- `converter`: utilities for canonicalizing and pretty-printing the JSON output
+
+The IDL JSON preserves field order and collapses simple arrays onto single lines while keeping nested definitions readable. This format is designed for clean diffs in version control.

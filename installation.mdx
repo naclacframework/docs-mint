@@ -1,0 +1,107 @@
+---
+title: "Installation"
+description: "Install the Naclac CLI and toolchain, and verify your environment with naclac doctor."
+---
+
+Before you create your first Naclac workspace, install the CLI and the Solana toolchain it depends on. The fastest way is with the official installer scripts, which detect your platform and download a release binary from GitHub.
+
+## Prerequisites
+
+The `naclac doctor` command checks for the following tools. You need them to build, test, and deploy programs.
+
+| Tool | Purpose |
+| --- | --- |
+| `cargo-build-sbf` | Compiles Rust to Solana BPF |
+| `rustc` | Rust compiler |
+| `solana` | Solana CLI for keypairs, airdrops, and deploys |
+| `node` | Node.js for TypeScript tests and client generation |
+| `pnpm` | Package manager (npm and yarn are also supported) |
+
+Install the Solana toolchain and Rust first, then come back here for the Naclac CLI.
+
+## Install the Naclac CLI
+
+### macOS and Linux
+
+Run the official installer in your terminal:
+
+```bash
+curl -sSfL https://raw.githubusercontent.com/naclacframework/naclac-fw/main/.github/scripts/install.sh | sh
+```
+
+What the script does:
+
+1. Detects your OS and architecture (Linux x86_64, macOS x86_64, or macOS ARM64).
+2. Queries the latest stable GitHub release of `naclacframework/naclac-fw` unless you pass a version argument, for example:
+   ```bash
+   curl -sSfL https://raw.githubusercontent.com/naclacframework/naclac-fw/main/.github/scripts/install.sh | sh -s -- 0.2.0
+   ```
+3. Warns you when a requested release is a pre-release.
+4. Downloads the matching archive (`naclac-<target>.tar.gz`) with a progress spinner and bar.
+5. Extracts the `naclac` binary to `~/.local/share/naclac/bin`.
+6. Adds that directory to your shell `PATH` in `~/.bashrc`, `~/.zshrc`, or `~/.profile`.
+
+After the script finishes, reload your shell profile:
+
+```bash
+source ~/.bashrc  # or ~/.zshrc
+hash -r
+```
+
+### Windows
+
+Open PowerShell and run:
+
+```powershell
+irm https://raw.githubusercontent.com/naclacframework/naclac-fw/main/.github/scripts/install.ps1 | iex
+```
+
+What the script does:
+
+1. Queries the latest stable release (or accepts a `-Version` parameter).
+2. Downloads `naclac-x86_64-pc-windows-msvc.zip` with a progress bar.
+3. Extracts the binary to `%USERPROFILE%\.local\share\naclac\bin`.
+4. Adds that directory to your user `PATH`.
+
+Restart your PowerShell window after installation.
+
+## Verify your environment
+
+Run `naclac doctor` to confirm every dependency is available:
+
+```bash
+naclac doctor
+```
+
+You should see a line for each tool and its version. If anything is missing, install it and run the command again.
+
+## Install Naclac Version Manager (optional)
+
+If you manage multiple Naclac versions, install `nacvm`:
+
+### macOS and Linux
+
+```bash
+curl -sSfL https://raw.githubusercontent.com/naclacframework/naclac-fw/main/.github/scripts/install-nacvm.sh | sh
+```
+
+### Windows
+
+```powershell
+irm https://raw.githubusercontent.com/naclacframework/naclac-fw/main/.github/scripts/install-nacvm.ps1 | iex
+```
+
+The nacvm installer behaves like the main CLI installer but downloads `nacvm-<target>.tar.gz` (or `.zip` on Windows) and extracts it to `~/.nacvm/bin` (or `%USERPROFILE%\.nacvm\bin`). It also updates your `PATH` automatically.
+
+### Nacvm commands
+
+| Command | Action |
+| --- | --- |
+| `nacvm install <version>` | Download a specific Naclac version |
+| `nacvm use <version>` | Activate a version globally |
+| `nacvm list` | List installed versions |
+| `nacvm uninstall <version>` | Remove a version |
+
+## Next steps
+
+Once `naclac` is on your `PATH` and `naclac doctor` passes, follow the [quickstart](/quickstart) to scaffold and run your first program.

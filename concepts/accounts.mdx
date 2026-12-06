@@ -1,0 +1,141 @@
+---
+title: "Accounts"
+description: "Understand Naclac account wrapper types including Account, Signer, Program, and optional accounts."
+sidebarTitle: "Accounts"
+---
+
+Naclac validates every on-chain account through typed wrappers. When you declare a field in a `#[derive(Accounts)]` struct, the framework loads the raw `UncheckedAccount`, runs zero or more checks, and presents it to your handler as a safe, typed value.
+
+## Account wrapper types
+
+The following wrappers are exported from `naclac_lang::prelude` and available on both the Solana and Pinocchio backends.
+
+### `Account<T>`
+
+Wraps an account owned by the current program and deserializes its data as `T`. `T` must implement `Discriminator` (every `#[account]` type does). On the `bytemuck` layout, `Account<T>` validates the discriminator, size, and `PodValidate` layout, then reinterprets the bytes directly. On `borsh` and `wincode`, it deserializes into a heap-allocated value.
+
+```rust programs/counter/src/instructions/increment.rs
+#[derive(Accounts)]
+pub struct Increment {
+    #[account(mut)]
+    pub authority: Signer,
+
+    #[account(mut, seeds = Counter::seeds(), authority = authority @ CounterError::Unauthorized)]
+    pub counter_account: Account<Counter>,
+}
+```
+
+### `Signer`
+
+Wraps any account slot that must carry a real transaction signature. The wrapper's `try_from` rejects an account whose `is_signer` flag is false.
+
+```rust tests/accounts-constraints/variants/zc/src/instructions/require_signer.rs
+#[derive(Accounts)]
+pub struct RequireSigner {
+    #[account(mut)]
+    pub vault: Account<Vault>,
+
+    pub authority: Signer,
+}
+```
+
+### `Program<T>`
+
+Wraps an executable program account and checks that its address matches the expected program ID. `System`, `Token`, `Token2022`, and `AssociatedToken` are marker types shipped in the prelude.
+
+```rust programs/counter/src/instructions/initialize.rs
+#[derive(Accounts)]
+pub struct Initialize {
+    #[account(mut)]
+    pub payer: Signer,
+
+    #[account(init, payer = payer, seeds = Counter::seeds())]
+    pub counter_account: Account<Counter>,
+
+    pub system_program: Program<System>,
+}
+```
+
+### `Interface<T>` and `InterfaceAccount<T>`
+
+`Interface<T>` accepts any executable program whose ID is in `T::ids()`. `InterfaceAccount<T>` accepts an account owned by any of the programs listed in `T::OWNERS`, after validating the account's layout through `ValidateInterfaceLayout`. These are used for SPL token interop: `TokenInterface` resolves to either the Token Program or Token-2022.
+
+```rust core/src/wrappers/mod.rs
+pub use crate::wrappers::{
+    Interface, TokenInterface, ValidateInterfaceLayout, ...
+};
+```
+
+### `UncheckedAccount`
+
+A raw handle to the underlying runtime account with no validation beyond the duplicate-mutable check. Any field using it must carry a `/// SAFETY:` doc comment explaining why validation is unnecessary. Use it when you only need the account's address, owner, or lamports, but never its data.
+
+```rust tests/accounts-constraints/variants/zc/src/instructions/check_owner.rs
+#[derive(Accounts)]
+pub struct CheckOwner {
+    /// SAFETY: only the account's owner field is inspected via the `owner`
+    /// constraint below; its data is never read or deserialized.
+    #[account(owner = naclac_lang::prelude::SYSTEM_PROGRAM_ID)]
+    pub target: UncheckedAccount,
+}
+```
+
+## `Address`
+
+The unified 32-byte address type. On the Solana backend it is a re-export of `solana_address::Address`. On Pinocchio it is a transparent wrapper over `[u8; 32]`. It is always `Copy` and alignment 1, so it can be embedded in zero-copy structs without padding.
+
+```rust core/src/prelude.rs
+pub use solana_address::Address;
+// (pinocchio branch)
+pub struct Address(pub [u8; 32]);
+```
+
+## Optional accounts
+
+Wrap any account field in `Option<...>` to make it optional. The caller passes the program's own address as a sentinel when the account is absent. The framework skips loading, validation, and `mut` checks for sentinel slots, and your handler decides what to do with `None`.
+
+```rust tests/optional-accounts/variants/full/src/instructions/touch_optional.rs
+#[derive(Accounts)]
+pub struct TouchOptional {
+    #[account(mut)]
+    pub thing: Option<Account<Thing>>,
+}
+
+pub fn touch_optional(ctx: Context<TouchOptional>) -> Result {
+    if let Some(thing) = ctx.accounts.thing.as_mut() {
+        thing.value += 1;
+    }
+    Ok(())
+}
+```
+
+Optional accounts also work with `init`, `init_if_needed`, `close`, and `realloc`, so a single instruction can create a PDA only when the caller wants it present, or close an optional account without changing the instruction discriminator.
+
+```rust tests/optional-accounts/variants/full/src/instructions/init_optional_thing.rs
+#[derive(Accounts)]
+pub struct InitOptionalThing {
+    #[account(mut)]
+    pub payer: Signer,
+
+    #[account(
+        init,
+        payer = payer,
+        seeds = [SEED_OPTIONAL_THING]
+    )]
+    pub optional_thing: Option<Account<Thing>>,
+
+    pub system_program: Program<System>,
+}
+```
+
+## Remaining accounts
+
+`ctx.remaining_accounts` holds any accounts passed in the transaction but not declared in the `#[derive(Accounts)]` struct. Iterate over them as `UncheckedAccount` handles for custom logic, or pass them to CPI calls that need extra accounts.
+
+## Wrapping up
+
+Every wrapper implements `NaclacAccount`, which declares whether it requires a signer flag, writable access, program ownership, or carries deserialized data. The derive macro uses these constants to decide which checks it must emit and which it can skip because the wrapper already guarantees them.
+
+---
+
+Next steps: learn the full set of constraints you can attach to fields in [Account constraints](/concepts/account-constraints).

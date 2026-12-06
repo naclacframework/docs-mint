@@ -1,0 +1,66 @@
+---
+title: "Examples"
+description: "Explore the official Naclac example programs covering counters, vaults, escrows, tokens, treasuries, and more."
+---
+
+The Naclac repository includes working example programs that demonstrate every major feature of the framework. Each example is a full workspace with programs, tests, and generated clients.
+
+<CardGroup>
+  <Card title="Counter" icon="gauge-high" href="https://github.com/naclacframework/naclac-fw/tree/pending/examples/counter">
+    The canonical getting-started program. Maintains a single PDA that stores a count and an authority. Instructions: `initialize`, `increment`, `decrement`. Includes variants using every runtime and layout combination (pinocchio + bytemuck, solana + borsh, solana + wincode, zero-copy).
+  </Card>
+
+  <Card title="Escrow" icon="handshake" href="https://github.com/naclacframework/naclac-fw/tree/pending/examples/escrow">
+    A two-party token escrow. `make` locks Token A into a vault and records the desired amount of Token B. `take` releases Token A to the taker and transfers Token B to the maker. `cancel` refunds the maker. Includes compute-unit comparisons across runtimes.
+  </Card>
+
+  <Card title="Vault" icon="vault" href="https://github.com/naclacframework/naclac-fw/tree/pending/examples/vault">
+    A native-SOL vault with per-user deposit tracking. Users call `deposit` to send lamports to the vault PDA, `withdraw` to reclaim them. Tracks `total_deposited` and per-user balances in PDAs. Demonstrates system-program transfers, `init_if_needed`, and event emission.
+  </Card>
+
+  <Card title="Token Vault" icon="coins" href="https://github.com/naclacframework/naclac-fw/tree/pending/examples/token-vault">
+    An SPL-token vault where users deposit and withdraw tokens against a per-user PDA. Uses `InterfaceAccount<Mint>`, `Interface<TokenInterface>`, and `transfer_checked` CPIs signed by the vault PDA. Demonstrates token program constraints and signer-seeds CPIs.
+  </Card>
+
+  <Card title="Treasury" icon="landmark" href="https://github.com/naclacframework/naclac-fw/tree/pending/examples/Treasury">
+    A multi-sig treasury with proposals, approvals, and execution. Members vote on spending proposals; once the threshold is reached, anyone can `execute` the transfer. Also includes note accounts with `init_note`, `resize_note`, and `merge_notes` for arbitrary data storage.
+  </Card>
+
+  <Card title="Donation Relay" icon="heart" href="https://github.com/naclacframework/naclac-fw/tree/pending/examples/donation-relay">
+    A scoped donation program that forwards donations based on a configurable pubkey and config ID. Demonstrates complex instruction arguments and small, focused relay logic.
+  </Card>
+
+  <Card title="Launchpad" icon="rocket" href="https://github.com/naclacframework/naclac-fw/tree/pending/examples/launchpad">
+    A token-launch workspace with two programs: `token_creator` for minting and launching tokens, and `amm` for a constant-product AMM pool (`initialize`, `swap`, `add_liquidity`, `remove_liquidity`). Includes borsh and zero-copy layout variants.
+  </Card>
+
+  <Card title="Pump.fun program" icon="chart-line" href="https://github.com/naclacframework/naclac-fw/tree/pending/examples/pump-fun-program">
+    A high-fidelity reimplementation of the pump.fun bonding-curve and AMM mechanics. Programs include `pump` (create, buy, sell, migrate, creator-fee distribution, cashback, token incentives) and `pump_amm` (pool creation, boost buy-and-burn, config management). Extensively documented with empirical verification notes.
+  </Card>
+
+  <Card title="Types Lab" icon="flask" href="https://github.com/naclacframework/naclac-fw/tree/pending/examples/types-lab">
+    An exhaustive type-system test program. Exercises every supported IDL type: enums, structs, options, vectors, strings, nested types, wide discriminators, and custom error codes. Useful for verifying client generation and serialization across borsh, bytemuck, and wincode layouts.
+  </Card>
+</CardGroup>
+
+## How to run an example
+
+Each example is a self-contained Naclac workspace. Clone the repo and run the CLI from inside the example folder:
+
+```bash
+cd examples/counter
+naclac build
+naclac test -r
+```
+
+Most examples also include TypeScript tests under `tests/kit/` and `tests/legacy/`:
+
+```bash
+naclac test -n
+```
+
+## Next steps
+
+- Start with [Installation](/installation) and [Quickstart](/quickstart)
+- Learn about [Programs](/concepts/programs) and [Accounts](/concepts/accounts)
+- Read the [Token](/guides/tokens) and [Metadata](/guides/metadata) guides

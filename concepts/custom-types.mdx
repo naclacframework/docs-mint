@@ -1,0 +1,160 @@
+---
+title: "Custom Types"
+description: "Define reusable types with"
+sidebarTitle: "Custom Types"
+---
+
+Naclac lets you define plain data types that participate in the IDL, account serialization, and generated clients. These types keep your instruction signatures clean and your account schemas explicit.
+
+## #[defined_type] structs and enums
+
+Use `#[defined_type]` to declare a struct or enum that the IDL generator includes as a reusable type. It works with every layout flavor: borsh, wincode, and zero-copy bytemuck.
+
+```rust tests/enums/variants/heap/src/types.rs
+#[defined_type]
+#[derive(Copy, Default)]
+pub enum Color {
+    #[default]
+    Red,
+    Green,
+    Blue = 7,
+}
+
+#[defined_type]
+pub enum Action {
+    #[default]
+    Pause,
+    SetFee { fee_bps: u16 },
+    Transfer { amount: u64, to: Address },
+    Paint(Color),
+}
+
+#[defined_type]
+pub struct Limits {
+    pub min: u64,
+    pub max: u64,
+    pub mode: Color,
+}
+```
+
+Defined enums can carry explicit discriminants, named fields, tuple variants, and nested types. The macro generates the correct serialization logic for whichever layout feature the program enables.
+
+## #[instruction_args] argument groups
+
+When an instruction needs many scalar arguments, bundle them into a struct with `#[instruction_args]`. The derive macro generates an instruction-data struct that the dispatcher deserializes before calling your handler.
+
+```rust tests/enums/variants/heap/src/types.rs
+#[instruction_args]
+pub struct ModeArgs {
+    pub mode: Color,
+    pub amount: u64,
+}
+```
+
+You then declare the handler with the args struct as its parameter.
+
+```rust
+pub fn set_mode(ctx: Context<SetMode>, args: ModeArgs) -> Result {
+    ctx.accounts.config.mode = args.mode;
+    ctx.accounts.config.amount = args.amount;
+    Ok(())
+}
+```
+
+## #[constant] IDs
+
+Mark a `const` with `#[constant]` to include it in the generated IDL. Constants become part of the client SDK so off-chain code can reference the same values as the on-chain program.
+
+```rust tests/compile-fail/crate-scan-fixtures/idl_constant_bad_type/src/lib.rs
+#[constant]
+pub const MAX_SUPPLY: u64 = 1_000_000;
+```
+
+The constant's type must be serializable to the IDL. Plain scalars, arrays, and `Address` are supported. Defined types are rejected at IDL generation time because the IDL constant format does not accommodate them.
+
+## #[constraint_args] for custom constraints
+
+When you write a custom constraint plugin that accepts key/value pairs, define its argument struct with `#[constraint_args]`. The macro generates builder-style setters for each `Option<T>` field.
+
+```rust derive/src/constraint_args.rs
+#[constraint_args]
+pub struct MyPluginArgs {
+    pub max_amount: Option<u64>,
+    pub authorized_mint: Option<Address>,
+}
+```
+
+This lets accounts attributes write `#[account(my_plugin::max_amount = 1000)]`, and the derive macro constructs the args struct by calling the generated setters.
+
+## Zero-copy enums with ZcEnum
+
+Plain Rust enums are not `Pod` because they contain invalid byte patterns and may have alignment padding. In zero-copy programs, store enums as `ZcEnum<E>`, a packed byte container that encodes and decodes the enum safely.
+
+```rust examples/types-lab/variants/zc/src/state.rs
+#[account]
+pub struct Lab {
+    pub color: ZcEnum<Color>,
+    pub action: ZcEnum<Action>,
+    pub level: ZcEnum<Level>,
+    pub maybe_color: Opt<ZcEnum<Color>>,
+    pub history: [ZcEnum<Color>; 4],
+}
+```
+
+`#[defined_type]` implements `ZcEnumKind` for the enum, so `ZcEnum<Color>` becomes a `Pod` type of alignment 1. Read a value with `.get()` and write with `.set()`.
+
+```rust
+let color = ctx.accounts.lab.color.get()?; // returns Color
+ctx.accounts.lab.color.set(Color::Blue);
+```
+
+`ZcEnum` stores the tag in the enum's `repr` width, followed by the active variant's fields packed without padding, then zeros up to the largest variant size. Invalid tags decode to `PodError::InvalidEnumValue`, never undefined behavior.
+
+## Fixed-capacity types
+
+For zero-copy layouts, Naclac provides inline collection types with a compile-time capacity.
+
+| Type | Purpose |
+| --- | --- |
+| `FixedVec<T, N>` | Inline vector of at most `N` elements of type `T` |
+| `FixedString<N>` | Inline UTF-8 string of at most `N` bytes |
+| `Opt<T>` | Optional `Pod` value with a presence flag |
+| `Bool` | One-byte boolean that validates as 0 or 1 |
+
+```rust tests/fixed-capacity/variants/zc/src/state.rs
+#[account]
+pub struct Profile {
+    pub scores: FixedVec<u64, 4>,
+    pub name: FixedString<16>,
+    pub members: FixedVec<Address, 3>,
+    pub flags: FixedVec<Bool, 8>,
+}
+```
+
+These types are `Pod`, `Copy`, and require no heap allocation. They appear in the IDL with a `slots` field that tells the client the inline capacity.
+
+## The types-lab example
+
+The `examples/types-lab` exercise covers every supported scalar, array, enum, struct, and fixed-capacity type in both borsh and zero-copy variants. Its tests confirm that each type round-trips through account creation, mutation, and client deserialization.
+
+```rust examples/types-lab/variants/zc/src/state.rs
+pub struct Lab {
+    pub flag: Bool,
+    pub small: u8,
+    pub short: u16,
+    pub medium: u32,
+    pub large: u64,
+    pub huge: u128,
+    pub single: f32,
+    pub double: f64,
+    pub key: Address,
+    pub bytes: [u8; 8],
+    pub matrix: [u16; 4],
+    pub color: ZcEnum<Color>,
+    pub limits: Limits,
+    pub scores: FixedVec<u64, 4>,
+    pub name: FixedString<16>,
+}
+```
+
+Use the types-lab source as a reference when you need to confirm how a particular Rust type maps to the on-wire layout.

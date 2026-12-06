@@ -1,0 +1,248 @@
+---
+title: "Program derived addresses"
+description: "Define, verify, sign with, and resolve PDAs using #[seeds], typed seeds, bumps, and generated client helpers."
+sidebarTitle: "PDAs"
+keywords:
+  - "pda"
+  - "seeds"
+  - "bump"
+  - "program derived address"
+  - "signer seeds"
+  - "cpi"
+---
+
+Naclac turns PDA management into a type-safe, compile-checked workflow. You declare seeds once on an account struct, then use the generated helpers to create the account, verify it on later visits, and sign CPI calls with it. The framework handles constant-time precomputation when every seed is known at compile time, and runtime derivation otherwise.
+
+## The #[seeds] attribute
+
+Write `#[seeds(PREFIX, seed, ..)]` directly under `#[account]` on a struct to name the seeds of the PDA that holds it. The first element is a constant prefix, and each subsequent element is either a bare field name (the account stores that value) or `name: Type` (a value the account does not store).
+
+```rust tests/pda-seeds/variants/src/state/typed_entry.rs
+#[account]
+#[seeds(SEED_TYPED_ENTRY, registry, bump = bump)]
+pub struct TypedEntry {
+    pub bump: u8,
+    pub registry: Address,
+    pub value: u64,
+}
+```
+
+`registry` is a stored field, so the seed set borrows it from the account data. `bump = bump` tells the macro that the `bump` field stores the canonical bump; when every seed is a stored field, the macro also generates `with_signer_seeds`, which signs a CPI from the account alone.
+
+A seed may also be an unstored parameter:
+
+```rust derive/src/account/seeds.rs
+#[seeds(SEED, maker, id: u64, bump = bump)]
+struct Escrow { maker: Address, bump: u8 }
+```
+
+Here `id` is not a field of `Escrow`; it is passed to `Escrow::seeds(&maker, &id)` when the PDA is created or verified.
+
+## Derive(Seeds) for data-less PDAs
+
+Not every PDA holds program data. Mints, token accounts, and unchecked accounts still need seeds. Use `#[derive(Seeds)]` with `#[seeds(PREFIX, name: Type, ..)]` on a standalone struct to generate a reusable seed set.
+
+```rust derive/src/account/seeds.rs
+#[derive(Seeds)]
+#[seeds(SEED_VAULT, owner: Address, index: u32)]
+pub struct VaultSeeds;
+```
+
+A `#[derive(Seeds)]` type may be used for any account field because it implements `SeedsFor<A>` for every `A`. It never generates `with_signer_seeds` because there is no stored bump; sign with `seeds(..).signer_seeds(&bump)` instead.
+
+## Typed seeds and constraints
+
+In a `#[derive(Accounts)]` struct, refer to an account's seeds with a typed call rather than a raw array. The macro checks at compile time that the seeds belong to the account type held by the field.
+
+```rust tests/pda-seeds/variants/src/instructions/init_typed_entry.rs
+#[derive(Accounts)]
+pub struct InitTypedEntry {
+    #[account(mut)]
+    pub payer: Signer,
+
+    pub registry: Account<Registry>,
+
+    #[account(
+        init,
+        payer = payer,
+        seeds = TypedEntry::seeds(registry.address()),
+        bump
+    )]
+    pub typed_entry: Account<TypedEntry>,
+
+    pub system_program: Program<System>,
+}
+```
+
+`seeds = TypedEntry::seeds(registry.address())` generates a `SeedsFor<TypedEntry>` check: a field of type `Account<TypedEntry>` can only use `TypedEntry::seeds(..)` or another `#[derive(Seeds)]` type. This prevents accidentally passing the seeds of one account type to another.
+
+Typed seeds work for both `init` and verification:
+
+```rust tests/pda-seeds/variants/src/instructions/touch_typed_entry_bare_bump.rs
+#[derive(Accounts)]
+pub struct TouchTypedEntryBareBump {
+    pub registry: Account<Registry>,
+
+    #[account(
+        mut,
+        seeds = TypedEntry::seeds(registry.address()),
+        bump
+    )]
+    pub typed_entry: Account<TypedEntry>,
+}
+```
+
+When all arguments to a typed seeds call are constants, the framework precomputes the PDA and bump as a `const` evaluated at compile time, avoiding runtime work.
+
+## Bump handling
+
+The `bump` constraint controls how the canonical bump is discovered and stored.
+
+| Form | Behavior |
+| --- | --- |
+| `bump` | Runs the canonical search at runtime. For `init`, verifies the supplied address is the canonical PDA. Stores the discovered bump in `ctx.bumps.<field>`. |
+| `bump = <expr>` | Uses an explicit value. One hash and a compare, with no proof the bump is canonical. Allowed only on existing accounts, not on `init`. |
+
+```rust tests/pda-seeds/variants/src/instructions/init_child.rs
+#[derive(Accounts)]
+pub struct InitChild {
+    #[account(mut)]
+    pub payer: Signer,
+
+    pub registry: Account<Registry>,
+
+    #[account(
+        init,
+        payer = payer,
+        seeds = [SEED_CHILD, registry.bump.to_le_bytes().as_ref()],
+        bump
+    )]
+    pub child: Account<Child>,
+
+    pub system_program: Program<System>,
+}
+
+pub fn init_child(ctx: Context<InitChild>) -> Result {
+    let child = &mut ctx.accounts.child;
+    child.bump = ctx.bumps.child;
+    child.value = 0;
+    Ok(())
+}
+```
+
+For existing accounts, bare `bump` first tries to read a stored bump from the account data. If the account stores none, it falls back to finding the bump that matches the supplied address. This lets `Account<T>` fields with a `bump` field work automatically, while `UncheckedAccount` fields still run the full search.
+
+`#[derive(Accounts)]` also generates a `<Struct>Bumps` companion struct that carries every seeded field's bump (and every `realloc` size) from `load_and_validate` into `teardown`. Access it through `ctx.bumps`.
+
+## Signer seeds for CPI
+
+A PDA must sign its own creation CPI and any later CPI it authorizes. When `#[seeds]` names a stored bump field and every seed is stored, the generated `with_signer_seeds` method signs directly from the account.
+
+```rust derive/src/account/seeds.rs
+impl Pool {
+    pub fn with_signer_seeds<R>(
+        &self,
+        f: impl FnOnce(&[naclac_lang::prelude::CpiSigner]) -> R,
+    ) -> R { ... }
+}
+```
+
+For accounts with unstored seeds, or for `#[derive(Seeds)]` types, build the signer seeds from the seed set:
+
+```rust core/src/cpi.rs
+let seeds = SignerSeeds::new([prefix, &id, &bump]);
+let signers = [seeds.signer()];
+```
+
+The `SignerSeeds` struct stores the seed parts in the runtime's native format (`&[u8]` on Solana, `pinocchio::cpi::Seed` on Pinocchio) so no copies happen at the CPI boundary.
+
+## PDA resolution in clients
+
+### TypeScript
+
+The TypeScript client automatically derives PDA addresses when building an instruction. Pass the instruction arguments and any non-PDA accounts; `resolvePdas` computes every PDA from the IDL and fills the missing account slots.
+
+```typescript client/src/utils/pda.ts
+const resolved = await resolvePdas(
+  programId,
+  ixDef,
+  args,
+  userAccounts,
+  targetAccountName, // optional: resolve only one account
+  definedTypes,
+  isZeroCopy
+);
+```
+
+Seed kinds supported by the TypeScript resolver are:
+
+- `const`: raw bytes from the IDL.
+- `arg`: an instruction argument, encoded with the correct IDL codec.
+- `account`: the public key bytes of a resolved sibling account.
+- `ata`: expands into the three Associated Token Account seeds.
+
+If a seed references a runtime value the IDL cannot resolve, the client skips auto-resolution and you must supply the address explicitly.
+
+### Rust
+
+The generated Rust client includes a `get_<account>_pda` helper for every PDA account whose seeds are fully resolvable. The helper takes the same parameters as the seed set and returns `(Address, u8)`.
+
+```rust client-gen/src/rust/lib_generator.rs
+pub fn get_typed_entry_pda(
+    program_id: &naclac_client::Address,
+    registry: &naclac_client::Address,
+) -> (naclac_client::Address, u8) {
+    naclac_client::Address::find_program_address(
+        &[
+            &SEED_TYPED_ENTRY,
+            registry.as_ref(),
+        ],
+        program_id,
+    )
+}
+```
+
+If a seed depends on a non-primitive field of another account (for example, a `[u8; 4]` array), the generator intentionally skips the helper and leaves a comment explaining why. Derive the address manually with `Address::find_program_address` to avoid silently computing the wrong PDA.
+
+## Maximum seed count
+
+A PDA may have at most 16 seeds, including the prefix and the bump. The macro counts the seeds at compile time and emits an error if the total exceeds 16.
+
+## Cross-field references
+
+A seed expression may reference another field of the same accounts struct, even if that field is declared after the seeded one. The derive macro reorders loading so referenced fields are validated first.
+
+```rust tests/pda-seeds/variants/src/instructions/init_child.rs
+#[account(
+    init,
+    payer = payer,
+    seeds = [SEED_CHILD, registry.bump.to_le_bytes().as_ref()],
+    bump
+)]
+pub child: Account<Child>,
+
+pub registry: Account<Registry>,
+```
+
+`registry` is declared after `child`, yet the seed reads `registry.bump` safely because the macro loads `registry` first.
+
+## External program derivation
+
+Derive a PDA against a program other than the current one with `seeds::program = <expr>`. The expression must be a constant address; runtime values are rejected with a compile error.
+
+```rust tests/accounts-constraints/variants/heap/src/instructions/check_external_pda.rs
+#[account(
+    seeds = [SEED_EXTERNAL_PDA, authority.address().as_ref()],
+    bump = bump,
+    seeds::program = SYSTEM_PROGRAM_ID
+)]
+pub target: UncheckedAccount,
+```
+
+## Summary
+
+- Declare seeds once with `#[seeds]` on `#[account]` structs or `#[derive(Seeds)]`.
+- Use `Type::seeds(..)` in account constraints for type-safe, compile-checked seed passing.
+- Use bare `bump` for canonical discovery and storage; use `bump = <expr>` only for explicit verification on existing accounts.
+- Sign CPIs with `with_signer_seeds` (stored bump) or `SignerSeeds::new(..).signer()` (external bump).
+- Let TypeScript and Rust client generators resolve PDAs automatically when seeds are fully known from the IDL.

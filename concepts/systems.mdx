@@ -1,0 +1,240 @@
+---
+title: "Systems"
+description: "Use the #[system] macro to enforce compile-time math safety, generate fuzz tests, and create formal verification harnesses for instruction logic."
+sidebarTitle: "Systems"
+keywords:
+  - "system"
+  - "checked math"
+  - "fuzz"
+  - "kani"
+  - "compute units"
+  - "rounding"
+---
+
+The `#[system]` attribute macro is a compile-time math-safety engine for Naclac instruction logic. When you annotate a function with it, the macro rewrites arithmetic operators into checked equivalents, bans floating-point types and literals, detects literal overflow and division by zero at compile time, and optionally generates proptest fuzz modules, Kani proof harnesses, and static Compute Unit estimates.
+
+## Basic usage
+
+Place `#[system]` above a pure Rust function that performs arithmetic and returns `Result<T>`. The macro transforms the function body before compilation.
+
+```rust examples/counter/programs/counter/src/systems/math.rs
+#[system]
+pub fn process_increment(counter: &mut Counter) -> Result<u64> {
+    counter.count += 1;
+    Ok(counter.count)
+}
+
+#[system]
+pub fn process_decrement(counter: &mut Counter) -> Result<u64> {
+    require!(counter.count > 0, CounterError::Underflow);
+    counter.count -= 1;
+    Ok(counter.count)
+}
+```
+
+A handler in the instruction module calls the system function directly:
+
+```rust examples/counter/programs/counter/src/instructions/decrement.rs
+pub fn decrement(ctx: Context<Decrement>) -> Result {
+    let counter_account = &mut ctx.accounts.counter_account;
+    let new_count = process_decrement(counter_account)?;
+    emit!(CounterDecremented { new_count, timestamp: unix_timestamp()? });
+    Ok(())
+}
+```
+
+## What the macro does to the function body
+
+The `#[system]` macro runs your function through several phases. Each phase is implemented in the `derive/src/system/` directory of the `naclac-framework` crate.
+
+### Float ban
+
+The macro rejects `f32` and `f64` types and float literals. Floating-point arithmetic is non-deterministic on Solana/SBF validators, so a function containing them fails to compile. Type aliases that resolve to floats are also caught through a generated `const` assertion that probes every named type.
+
+### Literal overflow and division-by-zero checks
+
+Constant integer expressions are evaluated at compile time. A division by a literal zero or an overflow such as `255u8 + 1` produces a compile error.
+
+```rust tests/compile-fail/tests/fail/144_system_division_by_zero.rs
+#[system]
+pub fn bad(x: u64) -> Result<u64> {
+    Ok(x / 0)
+}
+```
+
+### Safe math rewriting
+
+Every `+`, `-`, `*`, `/`, `%` and compound assignment operator (`+=`, `-=`, `*=`, `/=`, `%=`) is rewritten to its `checked_*` equivalent. On failure the expression returns an error via `?`. The default error is `NaclacError::ArithmeticOverflow`.
+
+```rust
+// Before
+a = b + c;
+
+// After
+counter.count = (counter.count)
+    .checked_add(1)
+    .ok_or(naclac_lang::prelude::NaclacError::ArithmeticOverflow)?;
+```
+
+Because the rewrite injects `?`, the function must return `Result<T>`. If it does not, the macro emits a compile error:
+
+```text
+counter.count = (counter.count)
+    .checked_add(1)
+    .ok_or(naclac_lang::prelude::NaclacError::ArithmeticOverflow)?;
+```
+
+Use `#[system(no_rewrite)]` to disable math rewriting while still running the float ban and literal checks.
+
+### Custom errors
+
+You can override the error raised on arithmetic failure at the function level or per expression.
+
+**Function-level override** with `error`:
+
+```rust examples/launchpad/launchpad/programs/amm/src/systems/math.rs
+#[system(error = "crate::errors::AmmError::Overflow")]
+pub fn mul_div_floor(a: u64, b: u64, c: u64) -> Result<u64> {
+    let quotient = mul_div_floor_wide(a, b, c)?;
+    u64::try_from(quotient).map_err(|_| AmmError::Overflow.into())
+}
+```
+
+**Expression-level override** with `with_error!`:
+
+```rust
+#[system]
+pub fn compute(x: u64) -> Result<u64> {
+    Ok(with_error!("MyError::A", x + 1))
+}
+```
+
+The `with_error!` marker is consumed entirely by the rewriter and never reaches the compiler.
+
+### Bitwise shift optimization
+
+Multiplication or division by a power-of-two literal is replaced with a left or right shift to reduce Compute Unit consumption. For example, `x * 8` becomes `x << 3` and `x / 8` becomes `x >> 3`.
+
+### Rounding control
+
+The `rounding` argument enforces ceiling division for every `/` and `/=` in the function. With `#[system(rounding = "up")]`, `a / b` expands to `(a + b - 1) / b` using checked operations.
+
+```rust examples/launchpad/launchpad/programs/amm/src/systems/math.rs
+#[system(rounding = "up", error = "crate::errors::AmmError::Overflow")]
+pub fn mul_div_ceil(a: u64, b: u64, c: u64) -> Result<u64> {
+    let quotient = u128::from(a) * u128::from(b) / u128::from(c);
+    u64::try_from(quotient).map_err(|_| AmmError::Overflow.into())
+}
+```
+
+Use `rounding = "down"` for floor division, which is the default.
+
+### Decimal scale tracking
+
+The `scale` argument tracks fixed-point decimal scales through arithmetic and reports mismatches at compile time.
+
+```rust
+#[system(scale(a = 2, b = 2))]
+pub fn compute(a: u64, b: u64) -> Result<u64> {
+    let total = a + b;
+    Ok(total)
+}
+```
+
+If the scales do not match, the macro emits an error:
+
+```text
+Naclac Error: decimal scale mismatch: left has 2 decimal places, right has 3.
+Normalize both to one scale before adding or subtracting.
+```
+
+Multiplication adds scales and division subtracts them (saturating to zero).
+
+## Attribute arguments
+
+The full syntax supported by `#[system]` is:
+
+| Argument | Description |
+| --- | --- |
+| `(no arguments)` | Enables float ban, literal checks, and safe math rewriting. |
+| `no_rewrite` | Disables math rewriting only. Float ban and literal checks still run. |
+| `rounding = "up"` | Ceiling division for every `/` and `/=`. |
+| `rounding = "down"` | Floor division (default). |
+| `error = "path::to::Error"` | Custom error raised on arithmetic failure. |
+| `scale(param = N, ...)` | Tracks decimal scales for named parameters. |
+| `invariant = "expr"` | Generates a `proptest` fuzz module that checks the invariant. |
+| `kani` | Generates a `#[cfg(kani)]` proof harness for formal verification. |
+
+Arguments can be combined:
+
+```rust
+#[system(rounding = "up", invariant = "result <= y", kani)]
+```
+
+## Fuzz test generation
+
+When you provide `invariant = "expr"`, the macro generates a hidden `proptest` module that calls the function with random inputs and asserts the invariant. The expression must be a boolean Rust expression using `result` and the function's parameters.
+
+```rust
+#[system(invariant = "result <= pool_y")]
+pub fn process_swap_output(x: u64, y: u64, amount_in: u64, fee_bps: u64) -> Result<u64> {
+    let amount_in_after_fee =
+        mul_div_floor(amount_in, FEE_DENOMINATOR - fee_bps, FEE_DENOMINATOR)?;
+    mul_div_floor(y, amount_in_after_fee, x + amount_in_after_fee)
+}
+```
+
+The generated module is wrapped in `#[cfg(test)]` and uses `proptest::proptest!`. It only runs when the `test` target is built.
+
+## Kani formal verification
+
+Adding `kani` generates a `#[cfg(kani)]` proof harness that calls `kani::any()` for every parameter and invokes the system function. You can run it with `cargo kani`.
+
+```rust
+#[system(kani)]
+pub fn process_increment(counter: &mut Counter) -> Result<u64> {
+    counter.count += 1;
+    Ok(counter.count)
+}
+```
+
+The generated harness looks like this:
+
+```rust
+#[cfg(kani)]
+mod __naclac_kani_process_increment {
+    use super::*;
+
+    #[kani::proof]
+    fn prove_process_increment_never_panics() {
+        let counter: &mut Counter = kani::any();
+        let _ = process_increment(counter);
+    }
+}
+```
+
+## Static compute unit estimation
+
+Before rewriting, the macro counts every arithmetic operation and appends a doc comment to the function with an estimated worst-case Compute Unit cost:
+
+```text
+[naclac::system] 'mul_div_floor' — estimated arithmetic cost: ~16 CU (2× mul, 1× div).
+Weights: add/sub=1 CU, mul=5 CU, div/rem=10 CU.
+```
+
+The estimate is only a lower bound for the arithmetic itself. The actual cost includes account loading, CPI, and logging. See [Compute profiling](/guides/compute-profiling) for measuring real on-chain costs.
+
+## Debug mode
+
+When the `debug-mode` feature is enabled on the program crate, the macro injects `sol_log_compute_units` calls before and after the function body so you can see the exact CU delta in the program log.
+
+```toml examples/counter/programs/counter/Cargo.toml
+[features]
+debug-mode = []
+```
+
+Enable it during development with `cargo build --features debug-mode`.
+
+## Organizing system functions
+
+System functions live in a `systems/` module inside the program crate. Import them into your instruction handlers with `use crate::systems::math::*;`. Keeping logic in system functions makes it easier to unit test, fuzz, and formally verify the arithmetic separately from account validation and CPI.

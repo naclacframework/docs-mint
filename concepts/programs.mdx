@@ -1,0 +1,141 @@
+---
+title: "Programs"
+description: "Learn how Naclac programs are structured and dispatched."
+sidebarTitle: "Programs"
+---
+
+A Naclac program is a Solana smart contract built with Rust and compiled to an SBF shared object. Every program follows the same file structure: a module annotated with `#[program]` that declares instruction handlers, a program ID declared with `declare_id!`, and one or more `#[derive(Accounts)]` structs that define the expected transaction accounts.
+
+## Program ID declaration
+
+Use `declare_id!` once per crate to declare the program's on-chain address. The macro parses the base58 string at compile time, producing a `pub const ID: Address` on both the Solana and Pinocchio backends.
+
+```rust programs/counter/src/lib.rs
+#![no_std]
+use naclac_lang::prelude::*;
+
+declare_id!("3ssHbWJWpTnjkVjycjTecdnfSN4STz3iENDdLw8o6gdM");
+```
+
+Because `declare_id!` is a const macro, an invalid base58 string or a wrong length produces a compile error rather than failing on-chain.
+
+## The `#[program]` module
+
+Mark a public module with `#[program]` to generate the instruction dispatcher and entrypoint. Inside the module, write one public function per instruction. Naclac supports handlers that return `Result` (or `Result<T>`) and take a `Context<T>` where `T` is a `#[derive(Accounts)]` struct.
+
+```rust programs/counter/src/lib.rs
+#[program]
+pub mod counter {
+    pub fn initialize(ctx: Context<Initialize>) -> Result {
+        initialize::initialize(ctx)
+    }
+
+    pub fn increment(ctx: Context<Increment>) -> Result {
+        increment::increment(ctx)
+    }
+
+    pub fn decrement(ctx: Context<Decrement>) -> Result {
+        decrement::decrement(ctx)
+    }
+}
+```
+
+The macro generates a `match` dispatcher keyed by instruction discriminator. It also emits the program entrypoint, the panic handler, and (under `idl-build`) the IDL metadata.
+
+Every public handler inside `#[program]` needs either an explicit `#[discriminator = N]` attribute or the default name-derived discriminator. All handlers in one program module must share the same discriminator width (1, 2, 4, 8 bytes or a custom override of matching width). If one handler overrides its discriminator, every other handler in the same module must also declare one, because the default is 8 bytes and mixed widths are rejected at compile time.
+
+```rust tests/custom-discriminators/variants/src/lib.rs
+#[program]
+pub mod custom_disc {
+    #[discriminator = 1]
+    pub fn init_item(ctx: Context<InitItem>) -> Result {
+        init_item::init_item(ctx)
+    }
+
+    #[discriminator = 2]
+    pub fn init_marker(ctx: Context<InitMarker>) -> Result {
+        init_marker::init_marker(ctx)
+    }
+
+    #[discriminator = 3]
+    pub fn touch_item(ctx: Context<TouchItem>) -> Result {
+        touch_item::touch_item(ctx)
+    }
+}
+```
+
+## Instruction arguments
+
+Handlers can accept additional arguments after `Context<T>`. The framework deserializes them from `instruction_data`, starting after the instruction discriminator.
+
+```rust tests/pda-seeds/variants/src/lib.rs
+pub fn read_config_entry_bare_bump(
+    ctx: Context<ReadConfigEntryBareBump>,
+    is_pump_pool: Bool,
+    market_cap_lamports: u128,
+    trade_size_lamports: u64,
+    is_new_quote_mint: Bool,
+) -> Result<u64> {
+    read_config_entry_bare_bump::read_config_entry_bare_bump(
+        ctx,
+        is_pump_pool,
+        market_cap_lamports,
+        trade_size_lamports,
+        is_new_quote_mint,
+    )
+}
+```
+
+For complex argument sets, group them in a struct annotated with `#[instruction_args]` so the macro generates the layout-specific deserialization automatically.
+
+## Context fields
+
+`Context<T>` exposes four fields you use inside every handler:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `program_id` | `&'static Address` | The currently executing program ID |
+| `accounts` | `&'static mut T` | The validated and hydrated accounts struct |
+| `remaining_accounts` | `&'static [AccountType]` | Any extra accounts not declared in `T` |
+| `bumps` | `T::BumpsStruct` | The canonical bump for each PDA in the struct |
+
+Access individual accounts through `ctx.accounts`:
+
+```rust programs/counter/src/instructions/initialize.rs
+pub fn initialize(ctx: Context<Initialize>) -> Result {
+    let counter = &mut ctx.accounts.counter_account;
+    counter.authority = ctx.accounts.payer.address();
+    counter.count = 0;
+    Ok(())
+}
+```
+
+## Return data
+
+A handler can return a value by declaring `-> Result<T>` instead of plain `Result`. The framework serializes the returned value and passes it to `set_return_data` automatically. You never call `set_return_data` yourself.
+
+```rust tests/pda-seeds/variants/src/lib.rs
+pub fn read_config_entry_bare_bump(...) -> Result<u64> {
+    read_config_entry_bare_bump::read_config_entry_bare_bump(...)
+}
+```
+
+The serialization method depends on the active layout feature:
+
+- `bytemuck`: reinterprets the `Pod` value as bytes.
+- `borsh`: uses `BorshSerialize`.
+- `wincode`: uses `SchemaWrite`.
+
+If `T` is `Option<Inner>`, the macro emits a tagged encoding: one byte `1` followed by the serialized inner value for `Some`, or a single `0` byte for `None`.
+
+## The `no_std` requirement
+
+Naclac programs must compile with `#![no_std]`. The `#[program]` macro emits the program's own panic handler and heap logic, so linking `std` creates a conflict. If you need collections, use `alloc` types like `Vec`, `Box`, and `String`, all of which are re-exported from `naclac_lang::prelude`.
+
+## CPI helpers
+
+The prelude also exports the core types you need for cross-program invocation: `CpiSigner`, `SignerSeeds`, and `AccountMeta`. You build signer seeds from PDAs using the seeds API described in the [PDAs](/concepts/pdas) page, and pass them to `invoke_signed` or the Pinocchio equivalents like `invoke_signed_pinocchio`.
+
+---
+
+Next steps: read about [Accounts](/concepts/accounts) to understand the wrapper types you declare inside `#[derive(Accounts)]` structs.

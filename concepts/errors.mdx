@@ -1,0 +1,102 @@
+---
+title: "Errors"
+description: "Define custom errors with"
+sidebarTitle: "Errors"
+---
+
+Naclac splits errors into two namespaces so user and framework failures never collide. User errors start at code `6000`, while framework errors begin at `10000`. Every error you define becomes a recoverable `ProgramError::Custom` code that clients can match precisely.
+
+## Custom error enums
+
+Mark an enum with `#[error_code]` to turn it into a set of custom error codes. Doc comments on each variant become the human-readable error message in the generated IDL.
+
+```rust programs/counter/src/errors.rs
+#[error_code]
+pub enum CounterError {
+    /// User is not authorized to perform this action
+    Unauthorized,
+    /// Counter would underflow below zero
+    Underflow,
+}
+```
+
+With no explicit discriminants, `#[error_code]` assigns sequential codes starting at `6000`. `CounterError::Unauthorized` becomes `6000` and `Underflow` becomes `6001`. The macro enforces at compile time that no user error exceeds `9999`, the boundary below the framework codespace.
+
+## The require! macro
+
+Use `require!` inside instruction bodies to assert conditions and return an error when they fail.
+
+```rust programs/counter/src/instructions/increment.rs
+pub fn increment(ctx: Context<Increment>, amount: u64) -> Result {
+    require!(amount > 0, CounterError::InvalidAmount);
+    require!(ctx.accounts.counter.count >= amount, CounterError::Underflow);
+    ctx.accounts.counter.count -= amount;
+    Ok(())
+}
+```
+
+`require!` expands to an early `return Err(...)` when the condition is false. It is the idiomatic way to express business-rule invariants in Naclac handlers.
+
+## Custom errors on constraints
+
+Account constraints can emit a custom error instead of the default framework error. Append `@ MyError::Variant` to any relation constraint.
+
+```rust tests/accounts-constraints/variants/heap/src/instructions/related_vault_custom_error.rs
+#[derive(Accounts)]
+pub struct RelatedVaultCustomError {
+    #[account(mut, admin = authority @ VaultError::WrongAdmin)]
+    pub vault: Account<Vault>,
+    pub authority: Signer,
+}
+```
+
+If `vault.admin` does not match `authority`, the transaction fails with `VaultError::WrongAdmin` (code `6000`) instead of the framework's default `NaclacError::Unauthorized`.
+
+## Built-in framework errors
+
+When an account constraint fails, Naclac emits a `NaclacError` mapped to `FRAMEWORK_ERROR_BASE + account_index * 100 + error_type`. For field index `0` and `ConstraintAddress` (type `3`), the code is `10000 + 0 * 100 + 3 = 10003`.
+
+Common framework errors include:
+
+| Variant | Type | Typical cause |
+| --- | --- | --- |
+| `ConstraintMut` | 1 | Account is not writable |
+| `ConstraintSigner` | 2 | Account is not a signer |
+| `ConstraintAddress` | 3 | Fixed `address =` mismatch |
+| `ConstraintOwner` | 4 | Wrong owner program |
+| `ConstraintSeeds` | 6 | PDA seeds do not derive to the account address |
+| `AccountDataTooSmall` | 10 | Account space is insufficient |
+| `InvalidAccountDiscriminator` | 22 | Account discriminator mismatch |
+| `DeserializationFailed` | 23 | Layout mismatch during account loading |
+| `SerializationFailed` | 24 | Layout mismatch during account storing |
+
+The full enumeration lives in `core/src/error.rs`.
+
+## Error code numbering
+
+- **User errors**: `6000 + discriminant`
+- **Framework errors**: `10000 + account_index * 100 + NaclacError as u32`
+
+Framework error codes include the account index so clients can identify which field in the accounts struct failed. The index is clamped to `255`, the maximum number of accounts per instruction.
+
+## Testing error codes
+
+Use the generated client to assert exact error codes in tests.
+
+```rust tests/error-codes/variants/tests/error_codes_test.rs
+fn assert_custom_code(result: Result<NaclacTransactionMetadata, NaclacClientError>, expected: u32) {
+    match result {
+        Err(NaclacClientError::TransactionFailed {
+            instruction_err: InstructionError::Custom(code),
+            ..
+        }) => assert_eq!(code, expected),
+        other => panic!("expected Custom({expected}), got {other:?}"),
+    }
+}
+
+assert_custom_code(zero_result, 6000);      // TestError::ZeroAmount
+assert_custom_code(too_large_result, 6002); // TestError::TooLarge
+assert_custom_code(wrong_address_result, 10003); // ConstraintAddress on field 0
+```
+
+This pattern confirms that your program and the framework emit exactly the codes you expect, with no silent misrouting.

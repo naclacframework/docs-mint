@@ -1,0 +1,111 @@
+---
+title: "Compute profiling"
+description: "Profile instruction compute-unit costs, expand macros, and lint your Naclac programs with the CLI."
+sidebarTitle: "Compute profiling"
+---
+
+Naclac ships with three CLI utilities that help you understand and optimize your programs: `naclac profile`, `naclac expand`, and `naclac check`.
+
+## Profile compute units
+
+`naclac profile` runs your Rust tests, records the compute units each instruction consumes, and prints a summary table.
+
+```bash
+naclac profile
+naclac profile counter
+naclac profile --run-order
+```
+
+For each program, the command:
+
+1. Clears the profile data file
+2. Runs the Rust test suite with the `NACLAC_PROFILE_FILE` environment variable set
+3. Parses transaction logs to extract per-instruction compute-unit consumption
+4. Groups results by instruction name and prints min, avg, max, and a relative bar chart
+
+By default, rows are sorted by first appearance. Pass `--run-order` to keep that order, or omit it to sort by max compute units.
+
+### Example output
+
+The `examples/counter/cu.md` file shows typical results:
+
+```markdown examples/counter/cu.md
+counter (pinocchio, bytemuck)
+
+initialize: 1446
+increment: 443
+decrement: 447
+
+counter_borsh (solana, borsh)
+
+initialize: 2231
+increment: 987
+decrement: 984
+```
+
+And in `examples/escrow/cu.md`:
+
+```markdown examples/escrow/cu.md
+escrow (pinocchio)
+
+- make: 3688 CU
+- cancel: 3266 CU
+- take: 4730 CU
+- Size: 25,032 bytes (24.45 KB)
+
+escrow_borsh (solana, borsh)
+
+- make: 6076 CU
+- cancel: 5877 CU
+- take: 8484 CU
+- Size: 61,176 bytes (59.74 KB)
+```
+
+## Expand macros
+
+`naclac expand` desugars all procedural macros into plain Rust so you can inspect what `#[program]`, `#[derive(Accounts)]`, and `#[account]` generate.
+
+```bash
+naclac expand
+naclac expand counter
+naclac expand counter -o programs/counter/expanded.rs
+naclac expand --features "pinocchio wincode"
+```
+
+Output is written to `programs/<name>/<name>.rs` by default. You need `cargo-expand` installed (`cargo install cargo-expand`).
+
+## Check with clippy
+
+`naclac check` runs `cargo clippy` against each program with its own default features.
+
+```bash
+naclac check
+naclac check counter
+naclac check --tests          # lint test targets too
+naclac check --deny-warnings  # treat warnings as errors
+naclac check --features "pinocchio"
+```
+
+When linting tests, make sure you have already run `naclac build` so the generated client stubs are present.
+
+## Debug mode feature
+
+Enable the `debug-mode` feature on `naclac-lang` to derive `Debug` for framework error types and enable extra diagnostic output in generated code. This is useful during development but adds binary size, so disable it for releases.
+
+In `Cargo.toml`:
+
+```toml
+[features]
+debug-mode = ["naclac-lang/debug-mode"]
+```
+
+Or pass it directly:
+
+```bash
+naclac build --features "debug-mode"
+```
+
+## Next steps
+
+- Compare results across runtimes and layouts in [examples/counter/cu.md](https://github.com/naclacframework/naclac-fw/tree/pending/examples/counter/cu.md)
+- Deploy optimized builds with [naclac deploy](/guides/deploying)

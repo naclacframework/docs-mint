@@ -1,0 +1,147 @@
+---
+title: "Project structure"
+description: "Understand the files and directories in a Naclac workspace and how they fit together."
+---
+
+A Naclac workspace is a Cargo workspace plus a Node project, bound together by `Naclac.toml`. When you run `naclac init my_project`, the CLI generates the following layout.
+
+## Top-level files
+
+### Naclac.toml
+
+The workspace configuration file. It records the package manager, program addresses per cluster, provider settings, and test scripts. Naclac reads this file for every command that interacts with a cluster.
+
+```toml
+[toolchain]
+package_manager = "pnpm"
+
+[features]
+resolution = true
+skip-lint = false
+
+[programs.localnet]
+counter = "<program-id>"
+
+[framework]
+path = "../.."
+
+[provider]
+cluster = "localnet"
+wallet = "~/.config/solana/id.json"
+
+[scripts]
+test-rust = "cargo test -- --show-output"
+test-node = "./node_modules/.bin/ts-mocha -p ./tsconfig.json --timeout 1000000 \"tests/**/*.ts\""
+```
+
+A full reference for every section and key is available on the [Naclac.toml](/cli/naclac-toml) page.
+
+### Cargo.toml
+
+The workspace manifest defines the release profile and members.
+
+```toml
+[workspace]
+members = ["programs/*"]
+resolver = "2"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+overflow-checks = true
+
+[workspace.lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = [
+  'cfg(target_os, values("solana"))',
+  'cfg(feature, values("pinocchio", "solana", "bytemuck", "borsh", "wincode"))'
+] }
+```
+
+### package.json and tsconfig.json
+
+The Node project is used for TypeScript tests and the generated client SDK. The `package.json` includes dependencies for `@naclac-fw/client`, `@naclac-fw/litesvm`, and either `@solana/kit` or `@solana/web3.js` depending on the TypeScript framework you chose during init.
+
+## Programs directory
+
+Each program lives under `programs/<name>/` with its own `Cargo.toml` and `src/` tree.
+
+### Program Cargo.toml
+
+```toml
+[package]
+name = "counter"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+no-entrypoint = []
+cpi = ["no-entrypoint"]
+custom-heap = []
+custom-panic = []
+debug-mode = []
+idl-build = ["naclac-lang/idl-build"]
+default = ["bytemuck"]
+bytemuck = ["naclac-lang/bytemuck"]
+
+[dependencies]
+naclac-lang = { version = "0.1.0" }
+
+[dev-dependencies]
+naclac-client = { version = "0.1.0", features = ["litesvm"] }
+counter-client = { version = "0.1.0", path = "../../artifacts/clients/rust/counter" }
+
+[lints]
+workspace = true
+```
+
+Key features:
+
+| Feature | Purpose |
+| --- | --- |
+| `no-entrypoint` | Excludes the program entrypoint so another program can depend on this one for CPI |
+| `cpi` | Enables `no-entrypoint` and re-exports the CPI helper |
+| `idl-build` | Generates the JSON interface description during build |
+| `debug-mode` | Enables extra logging and assertions |
+| `bytemuck` / `wincode` / `borsh` | Selects the account-data layout |
+
+### src/ directory
+
+The source tree follows a convention that the framework recognizes:
+
+| File or directory | Contents |
+| --- | --- |
+| `lib.rs` | `#[program]` module, program ID, and module declarations |
+| `state/` | `#[account]` structs and PDA seeds |
+| `instructions/` | `#[derive(Accounts)]` structs and handler functions |
+| `systems/` | Reusable `#[system]` business-logic functions |
+| `events.rs` | `#[event]` structs |
+| `errors.rs` | `#[error_code]` enums |
+| `constants.rs` | Seeds and other static values |
+
+When you create a program with `--empty`, `lib.rs` contains an empty `#[program]` module and the remaining files are empty stubs.
+
+## Tests
+
+- **Rust tests:** Live in `programs/<name>/tests/` and use `naclac-client` with the `litesvm` feature for fast local simulation.
+- **TypeScript tests:** Live in `tests/<name>.test.ts` and use the generated TypeScript client (Kit or Legacy flavor) against the LiteSVM backend or a live cluster.
+
+## Artifacts
+
+The `artifacts/` directory holds generated output:
+
+- **`artifacts/idl/<name>.json`**: The program's interface description, produced by `idl-build`.
+- **`artifacts/clients/rust/<name>/`**: The generated Rust client crate.
+- **`artifacts/clients/typescript/src/generated/<name>/`**: The generated TypeScript client.
+- **`artifacts/deploy/<name>-keypair.json`**: The program's deploy keypair.
+
+## Next steps
+
+- Configure your workspace in depth on the [Naclac.toml](/cli/naclac-toml) page.
+- Learn how programs are structured in the [programs concept](/concepts/programs).
+- See the [CLI overview](/cli/overview) for build, test, and deploy workflows.

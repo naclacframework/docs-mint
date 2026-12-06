@@ -1,0 +1,189 @@
+---
+title: "Rust clients"
+description: "Use naclac-client to build transactions, fetch accounts, decode events, and test Naclac programs from Rust."
+sidebarTitle: "Rust"
+---
+
+The `naclac-client` crate is the official Rust SDK for interacting with Naclac programs. It provides transaction builders, account fetchers, event decoders, token helpers, and a provider abstraction that works against both a local LiteSVM runtime and live RPC clusters.
+
+## Features
+
+Enable the features you need in `Cargo.toml`:
+
+```toml
+[dependencies]
+naclac-client = { version = "0.1.0", features = ["litesvm"] }
+```
+
+- `rpc`: connect to live clusters via `solana-rpc-client`
+- `litesvm`: run tests against an embedded LiteSVM runtime
+
+Both features can be enabled together; the provider is chosen by the cluster string you pass to `NaclacProvider::new`.
+
+## Provider
+
+Create a provider from a cluster name or custom RPC URL:
+
+```rust
+use naclac_client::*;
+use solana_keypair::Keypair;
+
+let payer = load_node_wallet()?;
+let provider = NaclacProvider::new("litesvm", payer)?;
+```
+
+Supported cluster strings are `"devnet"`, `"mainnet"`, `"localnet"`, `"litesvm"`, and any `http(s)://` URL. When `"litesvm"` is used, the provider spins up an in-memory LiteSVM. When an RPC URL is used, the `rpc` feature must be enabled.
+
+You can also inject a custom backend by implementing the `Backend` trait and calling `NaclacProvider::with_backend`.
+
+## Instruction builder
+
+`InstructionBuilder` is a fluent API for constructing and sending transactions:
+
+```rust
+use naclac_client::{AccountMeta, InstructionBuilder};
+
+let mut data = vec![2, 0, 0, 0]; // SystemInstruction::Transfer discriminant
+data.extend_from_slice(&1_000u64.to_le_bytes());
+
+let meta = InstructionBuilder::new(&provider, SYSTEM_PROGRAM_ID, data)
+    .account(AccountMeta::new(provider.payer.address(), true), "from")
+    .account(AccountMeta::new(recipient, false), "to")
+    .v1()
+    .compute_unit_limit(150_000)
+    .priority_fee(5_000)
+    .log()
+    .send_and_confirm()?;
+```
+
+### Builder methods
+
+| Method | Effect |
+| --- | --- |
+| `.account(meta, name)` | Add a named account |
+| `.accounts(vec![(meta, name)])` | Add many accounts |
+| `.remaining_accounts(vec![meta])` | Append extra accounts not in the IDL |
+| `.signer(keypair)` | Add an extra signer |
+| `.v1()` / `.v0()` / `.legacy()` | Set transaction version |
+| `.compute_unit_limit(u32)` | Set CU limit |
+| `.loaded_accounts_data_size_limit(u32)` | Set loaded accounts data size limit |
+| `.priority_fee(u64)` | Set priority fee in lamports |
+| `.pre_instruction(ix)` / `.post_instruction(ix)` | Add surrounding instructions |
+| `.log()` | Print program logs and CU consumed after execution |
+| `.send_and_confirm()` | Sign, send, and wait for confirmation |
+| `.simulate()` | Simulate without committing state |
+| `.transaction()` | Build a raw `VersionedTransaction` |
+| `.build_instruction()` | Build a raw `Instruction` |
+
+## Account fetcher
+
+`AccountFetcher` reads and decodes on-chain accounts through the `NaclacDecode` trait. Generated client crates implement this trait for every account type, so the decode strategy (Borsh, Wincode, or zero-copy Pod) is baked in at compile time.
+
+```rust
+use naclac_client::AccountFetcher;
+
+let fetcher = AccountFetcher::new(&provider);
+let counter: Counter = fetcher.fetch(&counter_pda)?;
+let accounts: Vec<Option<Counter>> = fetcher.fetch_multiple(&addresses)?;
+let all: Vec<(Address, Counter)> = fetcher.fetch_all(&program_id)?;
+```
+
+The crate also provides checked decoders for foreign types such as SPL `TokenAccount` and `Mint` through `decode_pod_unchecked`.
+
+## Token helpers
+
+`naclac-client` exposes helpers for SPL Token and Token-2022:
+
+```rust
+use naclac_client::{
+    create_ata, create_mint, create_token_account, mint_to, transfer_sol,
+    TokenAccount, Mint,
+};
+
+let mint = create_mint(&provider, &mint_keypair, 6)?;
+let ata = create_ata(&provider, &mint, &owner)?;
+mint_to(&provider, &mint, &ata, &authority, 1_000_000)?;
+```
+
+## Events
+
+Transaction metadata returned by `send_and_confirm()` includes parsed event vectors:
+
+```rust
+let tx_meta = builder.send_and_confirm()?;
+let events: Vec<CounterIncremented> = tx_meta.parse_events_zero_copy()?;
+```
+
+The exact parser depends on the program's layout: `parse_events_zero_copy()`, `parse_events_borsh()`, or `parse_events_wincode()`.
+
+## Custom backends
+
+You can implement the `Backend` trait to plug in any SVM adapter:
+
+```rust
+use naclac_client::{Backend, NaclacTransactionMetadata};
+use solana_transaction::versioned::VersionedTransaction;
+
+impl Backend for MyBackend {
+    fn get_account(&self, address: &Address) -> Result<Option<Account>, NaclacClientError> {
+        // ...
+    }
+
+    fn send_transaction(
+        &self,
+        transaction: &VersionedTransaction,
+        account_names: Option<&[&str]>,
+    ) -> Result<NaclacTransactionMetadata, NaclacClientError> {
+        // ...
+    }
+
+    // Optional methods default to unsupported()
+}
+```
+
+Then wire it up:
+
+```rust
+let provider = NaclacProvider::with_backend(backend, payer, RpcCluster::Custom);
+```
+
+## Using the generated Rust client
+
+When you run `naclac generate` (or `naclac build`), a Rust client crate is written to `artifacts/clients/rust/<program>/`. Add it as a path dependency in your program's tests:
+
+```toml
+[dev-dependencies]
+counter-client = { version = "0.1.0", path = "../../artifacts/clients/rust/counter" }
+```
+
+Then use its generated instruction builders, account fetchers, PDA helpers, and event types:
+
+```rust
+use counter_client::{
+    get_counter_account_pda,
+    instructions::{build_initialize, InitializeAccounts},
+    state::{fetch_counter, Counter},
+    types::{CounterIncremented, PROGRAM_ID},
+};
+use naclac_client::*;
+
+let payer = load_node_wallet()?;
+let provider = NaclacProvider::new("litesvm", payer)?;
+let program_id = PROGRAM_ID;
+let (pda, _bump) = get_counter_account_pda(&program_id);
+
+build_initialize(&provider, program_id, InitializeAccounts {
+    payer: provider.payer.address(),
+    counter_account: pda,
+    system_program: Address::default(),
+})
+.log()
+.send_and_confirm()?;
+
+let state: Counter = fetch_counter(&provider, &pda)?;
+```
+
+## Next steps
+
+- See how the Rust client crate is generated in [Code generation](/clients/code-generation).
+- Learn about testing with LiteSVM in [Testing](/guides/testing).

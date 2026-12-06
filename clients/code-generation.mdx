@@ -1,0 +1,175 @@
+---
+title: "Code generation"
+description: "Generate IDL JSON, Rust client crates, and TypeScript SDKs from Naclac programs using the naclac generate command."
+sidebarTitle: "Code generation"
+---
+
+The Naclac CLI can generate an IDL and typed client SDKs from your on-chain programs without writing them by hand. The generated artifacts live under `artifacts/` and stay in sync with your source as long as you regenerate after changes.
+
+## What gets generated
+
+Running `naclac generate` (or `naclac build`, which calls it automatically) produces three kinds of output for each program:
+
+1. **IDL JSON** at `artifacts/idl/<program>.json`
+2. **TypeScript client** at `artifacts/clients/typescript/src/generated/<program>/`
+3. **Rust client crate** at `artifacts/clients/rust/<program>/`
+
+### Generated TypeScript layout
+
+The TypeScript output is a self-contained npm package with dual exports for Kit and Legacy:
+
+```text
+artifacts/clients/typescript/src/generated/<program>/
+  index.ts
+  client-kit.ts
+  client-legacy.ts
+  program-idl.ts
+  idl/
+    <program>.json
+    <program>.ts
+  instructions/
+    <ixName>.ts
+  accounts/
+    kit/
+      <account>.ts
+    legacy/
+      <account>.ts
+  types/
+    index.ts
+    constants.ts
+    errors.ts
+    events.ts
+    typedefs.ts
+```
+
+`client-kit.ts` exports a class such as `TreasuryClient` that wraps `naclac.Program` for the modern `@solana/kit` stack. `client-legacy.ts` exports the same class name but wraps `naclac.LegacyProgram` for the classic `@solana/web3.js` stack. Both are built from the same IDL, so their types and account layouts are identical.
+
+### Generated Rust layout
+
+The Rust output is a full crate you can depend on from tests or CPI instructions:
+
+```text
+artifacts/clients/rust/<program>/
+  Cargo.toml
+  src/
+    lib.rs
+    state/
+      <account>.rs
+    instructions/
+      <ixName>.rs
+      mod.rs
+      cpi.rs
+    types/
+      mod.rs
+      constants.rs
+      errors.rs
+      events.rs
+      typedefs.rs
+```
+
+The crate declares features that mirror the program's own feature set:
+
+- `offchain` (default): depends on `naclac-client` for building and fetching
+- `cpi`: depends on `naclac-lang` for on-chain CPI calls
+- `solana` / `pinocchio`: runtime selection (mutually exclusive when `cpi` is enabled)
+- `bytemuck` / `borsh` / `wincode`: layout selection
+
+## Generate commands
+
+Use `naclac generate` to regenerate artifacts without recompiling the on-chain binary. If you want the full build and generation pipeline, run `naclac build` instead.
+
+### Regenerate everything
+
+```bash
+naclac generate
+naclac generate counter
+naclac generate -p counter -p escrow
+```
+
+Without arguments, every program listed in Naclac.toml is processed. You can pass a single positional name or repeat `-p` to target specific programs.
+
+### Regenerate only the IDL
+
+```bash
+naclac generate idl
+naclac generate idl counter
+```
+
+This runs the program's `idl-build` feature, which compiles the program as an `rlib` and executes its `__naclac_print_idl` symbol to emit the JSON IDL. No SBF build or client SDKs are produced.
+
+### Regenerate only client SDKs
+
+```bash
+naclac generate client
+naclac generate client -p counter --rust
+naclac generate client -p counter --typescript
+```
+
+Client generation reads the existing `artifacts/idl/<program>.json` and writes the Rust crate, the TypeScript package, or both. Passing both `--rust` and `--typescript` (or neither) generates both.
+
+## Build-time generation
+
+`naclac build` compiles the SBF binary with `cargo build-sbf`, then automatically runs the equivalent of `naclac generate` for every program that declares the `idl-build` feature in its `Cargo.toml`. If a program omits that feature, the CLI prints a warning and skips generation for it.
+
+## Using the generated clients
+
+### TypeScript (Kit)
+
+```typescript
+import { TreasuryClient } from "../artifacts/clients/typescript/src/generated/treasury/client-kit";
+import * as naclac from "@naclac-fw/client/kit";
+
+const payer = await naclac.loadNodeWallet();
+const client = new TreasuryClient("devnet", payer);
+
+const [treasuryPda] = await client.getTreasuryPda({ admin: payer.address });
+await client.createTreasury({ threshold: 2 })
+  .accounts({ admin: payer.address, treasury: treasuryPda })
+  .rpc();
+```
+
+### TypeScript (Legacy)
+
+```typescript
+import { TreasuryClient } from "../artifacts/clients/typescript/src/generated/treasury/client-legacy";
+import * as naclac from "@naclac-fw/client/legacy";
+
+const payer = await naclac.loadNodeWallet();
+const client = new TreasuryClient("devnet", payer);
+
+const [treasuryPda] = await client.getTreasuryPda({ admin: payer.publicKey });
+await client.createTreasury({ threshold: 2 })
+  .accounts({ admin: payer.publicKey, treasury: treasuryPda })
+  .rpc();
+```
+
+### Rust
+
+```rust
+use counter_client::{
+    get_counter_account_pda,
+    instructions::{build_initialize, InitializeAccounts},
+    state::{fetch_counter, Counter},
+};
+use naclac_client::*;
+
+let payer = load_node_wallet()?;
+let provider = NaclacProvider::new("litesvm", payer)?;
+let program_id = counter_client::types::PROGRAM_ID;
+let (pda, _bump) = get_counter_account_pda(&program_id);
+
+build_initialize(&provider, program_id, InitializeAccounts {
+    payer: provider.payer.address(),
+    counter_account: pda,
+    system_program: Address::default(),
+})
+.send_and_confirm()?;
+
+let state: Counter = fetch_counter(&provider, &pda)?;
+```
+
+## Next steps
+
+- Learn how the TypeScript SDKs work under the hood in [TypeScript clients](/clients/typescript).
+- Learn how the Rust client crate integrates with tests in [Rust clients](/clients/rust).
+- See how to publish generated IDLs on chain in [On-chain metadata](/guides/on-chain-metadata).

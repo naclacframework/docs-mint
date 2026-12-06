@@ -1,0 +1,137 @@
+---
+title: "Metaplex Core NFTs"
+description: "Use Naclac's metadata feature to create and manage Metaplex Core assets, collections, plugins, and groups via CPI helpers."
+sidebarTitle: "Metaplex Core NFTs"
+---
+
+Naclac's `metadata` feature lets you interact with the Metaplex Core program through type-safe CPI wrappers. Enable it by depending on `naclac-lang` with the `metadata` feature. The crate works under both the `solana` and `pinocchio` runtimes.
+
+```rust
+use naclac_lang::prelude::*;
+```
+
+## Metaplex Core program ID
+
+The crate binds the real Metaplex Core program address, `CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d`, so you do not need to hardcode it yourself.
+
+## Creating assets and collections
+
+The prelude exports `create_asset_signed` and `create_collection_signed`, which build the proper CPI accounts and invoke the Metaplex Core program.
+
+```rust tests/metadata/variants/src/instructions/create_asset.rs
+pub fn create_asset(ctx: Context<CreateAsset>, name: ZcString, uri: ZcString) -> Result {
+    create_asset_signed(
+        ctx.accounts.mpl_core_program.to_cpi_handle(),
+        CreateAssetAccounts {
+            asset: ctx.accounts.asset.to_cpi_handle_mut(),
+            collection: None,
+            authority: None,
+            payer: ctx.accounts.payer.to_cpi_handle_mut(),
+            owner: None,
+            update_authority: None,
+            system_program: ctx.accounts.system_program.to_cpi_handle(),
+            log_wrapper: None,
+        },
+        &name,
+        &uri,
+        &[],
+    )?;
+    Ok(())
+}
+```
+
+```rust tests/metadata/variants/src/instructions/create_collection.rs
+pub fn create_collection(ctx: Context<CreateCollection>, name: ZcString, uri: ZcString) -> Result {
+    create_collection_signed(
+        ctx.accounts.mpl_core_program.to_cpi_handle(),
+        CreateCollectionAccounts {
+            collection: ctx.accounts.collection.to_cpi_handle_mut(),
+            update_authority: None,
+            payer: ctx.accounts.payer.to_cpi_handle_mut(),
+            system_program: ctx.accounts.system_program.to_cpi_handle(),
+        },
+        &name,
+        &uri,
+        &[],
+    )?;
+    Ok(())
+}
+```
+
+`owner` and `update_authority` default to the payer when omitted, so the simplest creation only needs `asset`, `payer`, and `system_program`.
+
+## Plugins
+
+Metaplex Core plugins are on-chain behaviors attached to an asset or collection. Naclac exposes attach helpers for every built-in plugin type.
+
+### Attach a simple plugin
+
+```rust tests/metadata/variants/src/instructions/attach_attributes.rs
+pub fn attach_attributes(ctx: Context<AttachAttributes>, key: ZcString, value: ZcString) -> Result {
+    let k: &str = &key;
+    let v: &str = &value;
+
+    attach_attributes_signed(
+        ctx.accounts.mpl_core_program.to_cpi_handle(),
+        AddAssetPluginAccounts {
+            asset: ctx.accounts.asset.to_cpi_handle_mut(),
+            collection: None,
+            payer: ctx.accounts.payer.to_cpi_handle_mut(),
+            authority: None,
+            system_program: ctx.accounts.system_program.to_cpi_handle(),
+            log_wrapper: None,
+        },
+        &[(k, v)],
+        &[],
+    )?;
+    Ok(())
+}
+```
+
+Available attach helpers include: `attach_royalties_signed`, `attach_attributes_signed`, `attach_transfer_delegate_signed`, `attach_burn_delegate_signed`, `attach_permanent_transfer_delegate_signed`, `attach_permanent_burn_delegate_signed`, `attach_immutable_metadata_signed`, `attach_master_edition_signed`, `attach_verified_creators_signed`, `attach_app_data_signed`, `attach_oracle_signed`, `attach_update_delegate_signed`, `attach_autograph_signed`, `attach_freeze_delegate_signed`, `attach_add_blocker_signed`, `attach_freeze_execute_signed`, `attach_edition_signed`, `attach_bubblegum_v2_signed`, `attach_permanent_freeze_delegate_signed`, and `attach_permanent_freeze_execute_signed`.
+
+### Approve and revoke plugin authorities
+
+```rust
+approve_plugin_authority_signed(...)?;
+revoke_plugin_authority_signed(...)?;
+approve_collection_plugin_authority_signed(...)?;
+revoke_collection_plugin_authority_signed(...)?;
+```
+
+## Lifecycle operations
+
+Manage existing assets and collections with update, transfer, burn, and group helpers.
+
+```rust
+update_asset_signed(...)?;
+transfer_asset_signed(...)?;
+burn_asset_signed(...)?;
+update_collection_signed(...)?;
+burn_collection_signed(...)?;
+```
+
+## Groups
+
+Create and manage asset groups:
+
+```rust
+create_group_signed(...)?;
+close_group_signed(...)?;
+update_group_signed(...)?;
+add_assets_to_group_signed(...)?;
+remove_assets_from_group_signed(...)?;
+add_collections_to_group_signed(...)?;
+remove_collections_from_group_signed(...)?;
+add_groups_to_group_signed(...)?;
+remove_groups_from_group_signed(...)?;
+```
+
+## External plugins and app data
+
+Naclac also supports app data, linked app data, data sections, and oracle external plugins, including write, update, and remove helpers.
+
+## Next steps
+
+- Explore the full [metadata test suite](https://github.com/naclacframework/naclac-fw/tree/pending/tests/metadata)
+- Read about [custom types and zero-copy strings](/concepts/custom-types) used by `ZcString`

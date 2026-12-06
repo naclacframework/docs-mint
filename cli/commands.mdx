@@ -1,0 +1,375 @@
+---
+title: "Commands"
+description: "Complete reference for every naclac CLI command, subcommand, argument, and flag."
+sidebarTitle: "Commands"
+---
+
+This page documents every command exposed by the `naclac` CLI. Each section includes a usage synopsis and a table of flags and arguments.
+
+## init
+
+Initialize a new Naclac workspace.
+
+```bash
+naclac init <name> [options]
+```
+
+| Flag | Description |
+| --- | --- |
+| `-r, --runtime <runtime>` | Execution runtime: `pinocchio` or `solana` |
+| `-m, --mode <mode>` | Account data layout: `bytemuck`, `wincode`, or `borsh` |
+| `--ts <framework>` | TypeScript SDK framework: `kit` or `legacy` |
+| `-p, --pm <pm>` | Package manager: `npm`, `yarn`, `pnpm`, or `bun` |
+| `--no-install` | Skip installing Node dependencies |
+| `--no-git` | Skip initializing a git repository |
+| `--framework-path <path>` | Build against a local framework checkout |
+| `--empty` | Create the program with no example code |
+
+## add
+
+Add a new program to an existing workspace.
+
+```bash
+naclac add <name> [options]
+```
+
+| Flag | Description |
+| --- | --- |
+| `-r, --runtime <runtime>` | Execution runtime: `pinocchio` or `solana` |
+| `-m, --mode <mode>` | Account data layout: `bytemuck`, `wincode`, or `borsh` |
+| `--ts <framework>` | TypeScript SDK framework: `kit` or `legacy` |
+| `--empty` | Create the program with no example code |
+
+## build
+
+Compile the SBF binary and generate the IDL JSON.
+
+```bash
+naclac build [program] [options] [-- <extra_args>]
+```
+
+| Flag | Description |
+| --- | --- |
+| `-p, --program <program>` | Program to build; repeat for several |
+| `-f, --features <features>` | Additional cargo features |
+| `--show-output` | Stream cargo compilation output |
+| `-- <extra_args>` | Extra arguments forwarded to `cargo build-sbf` |
+
+## generate
+
+Regenerate the IDL and/or client SDK(s) from source. Bare `naclac generate` does both.
+
+```bash
+naclac generate [program] [options] [action]
+```
+
+| Flag | Description |
+| --- | --- |
+| `-p, --program <program>` | Program to generate for; repeat for several |
+| `--show-output` | Stream cargo output for IDL compilation |
+
+### generate idl
+
+Regenerate only the IDL JSON.
+
+```bash
+naclac generate idl
+```
+
+### generate client
+
+Regenerate client SDKs from the existing IDL.
+
+```bash
+naclac generate client [--rust] [--typescript]
+```
+
+| Flag | Description |
+| --- | --- |
+| `-r, --rust` | Regenerate only the Rust client SDK |
+| `-t, --typescript` | Regenerate only the TypeScript client SDK |
+
+With neither flag (or both), both SDKs are regenerated.
+
+## deploy
+
+Deploy programs to the cluster named by `[provider] cluster`.
+
+```bash
+naclac deploy [program] [options]
+```
+
+| Flag | Description |
+| --- | --- |
+| `-p, --program <program>` | Program to deploy; repeat for several |
+| `--no-idl` | Deploy only; do not upload or update the IDL |
+| `--force-idl` | Write the IDL even when the account already holds exactly it |
+| `--show-output` | Show the deploy tool's own output |
+
+## test
+
+Run the test suite defined in `Naclac.toml`.
+
+```bash
+naclac test [file] [options]
+```
+
+| Flag | Description |
+| --- | --- |
+| `-p, --program <program>` | Program to run Rust tests for; repeat for several |
+| `-r, --rust` | Run the Rust test suite (default) |
+| `-n, --node` | Run the Node (TypeScript) test suite |
+| `-a, --all` | Build and deploy programs before running tests |
+| `--show-output` | Stream runner output directly |
+
+## account
+
+Fetch and deserialize an on-chain account using the local IDL.
+
+```bash
+naclac account <address>
+```
+
+## keygen
+
+Keypair tools.
+
+### keygen grind
+
+Grind a keypair whose address starts and/or ends with chosen characters (at most 6 in all).
+
+```bash
+naclac keygen grind [options]
+```
+
+| Flag | Description |
+| --- | --- |
+| `--starts-with <chars>` | The address starts with these characters |
+| `--ends-with <chars>` | The address ends with these characters |
+| `--ignore-case` | Match ignoring upper/lower case |
+| `-o, --outfile <path>` | Where to write the keypair (default: `<address>.json`) |
+| `--force` | Replace the keypair file if it already exists |
+
+## upgrade
+
+Upgrade deployed Naclac programs and update their IDLs.
+
+```bash
+naclac upgrade [program] [options]
+```
+
+| Flag | Description |
+| --- | --- |
+| `-p, --program <program>` | Program to upgrade; repeat for several |
+| `-f, --filepath <path>` | Upgrade from this program file instead of the compiled `.so` |
+| `-b, --buffer <address>` | Upgrade from this already written buffer account |
+| `--no-idl` | Upgrade only; do not update IDLs |
+| `--force-idl` | Write each IDL even when the account already holds exactly it |
+| `--show-output` | Show the upgrade tool's own output |
+
+## idl
+
+Manage a program's on-chain IDL metadata via Solana's Program Metadata Program.
+
+### idl upload
+
+Create or update the on-chain metadata account.
+
+```bash
+naclac idl upload [program] [options]
+```
+
+| Flag | Description |
+| --- | --- |
+| `-p, --program <program>` | Program; repeat for several |
+| `--force` | Write the IDL even when the account already holds exactly it |
+
+### idl set-immutable
+
+Permanently lock the metadata account against any further changes.
+
+```bash
+naclac idl set-immutable [program] [options]
+```
+
+| Flag | Description |
+| --- | --- |
+| `-p, --program <program>` | Program; repeat for several |
+| `--yes` | Skip the confirmation prompt |
+
+### idl close
+
+Permanently delete the metadata account, refunding its rent.
+
+```bash
+naclac idl close [program] [options]
+```
+
+| Flag | Description |
+| --- | --- |
+| `-p, --program <program>` | Program; repeat for several |
+| `-d, --destination <address>` | Where the reclaimed rent goes (defaults to your wallet) |
+| `--yes` | Skip the confirmation prompt |
+
+### idl trim
+
+Resize the metadata account down to its minimum rent-exempt size.
+
+```bash
+naclac idl trim [program] [options]
+```
+
+| Flag | Description |
+| --- | --- |
+| `-p, --program <program>` | Program; repeat for several |
+| `-d, --destination <address>` | Where the reclaimed rent goes (defaults to your wallet) |
+
+### idl set-authority
+
+Change or remove who can manage the metadata account.
+
+```bash
+naclac idl set-authority [program] [options]
+```
+
+| Flag | Description |
+| --- | --- |
+| `-p, --program <program>` | Program; repeat for several |
+| `-n, --new-authority <address>` | The new authority's pubkey |
+| `--remove` | Remove the authority entirely |
+
+### idl fetch
+
+Fetch and decompress a program's on-chain IDL.
+
+```bash
+naclac idl fetch [program] [options]
+```
+
+| Flag | Description |
+| --- | --- |
+| `-p, --program <program>` | Program; repeat for several |
+| `--name <name>` | File name to write, without `.json` (default: the program's name) |
+| `--dir <path>` | Existing folder to write into (default: `artifacts/onchain-idl`) |
+| `--stdout` | Print the IDL instead of writing a file |
+| `--raw` | Keep the IDL in its on-chain form |
+
+## security
+
+Publish a program's `security.json` on chain so Solana Explorer shows its name, logo, and security contacts.
+
+### security upload
+
+```bash
+naclac security upload [program] [options]
+```
+
+| Flag | Description |
+| --- | --- |
+| `-p, --program <program>` | Program; repeat for several |
+| `--force` | Write the file even when the account already holds exactly it |
+| `--yes` | Replace existing on-chain content without asking |
+
+## verify
+
+Verify the determinism of the local codebase against an on-chain program.
+
+```bash
+naclac verify [program] [options]
+```
+
+| Flag | Description |
+| --- | --- |
+| `-p, --program <program>` | Program to verify; repeat for several |
+
+## doctor
+
+Check the system environment for Naclac dependencies.
+
+```bash
+naclac doctor
+```
+
+Checks for `cargo-build-sbf`, `rustc`, `solana`, `node`, and `pnpm`.
+
+## clean
+
+Remove build output.
+
+```bash
+naclac clean [program] [options]
+```
+
+| Flag | Description |
+| --- | --- |
+| `-p, --program <program>` | Program to clean; repeat for several |
+| `--hard` | Run `cargo clean` for the whole target directory |
+| `--show-output` | Stream cargo's own output |
+
+`--hard` conflicts with selecting individual programs.
+
+## airdrop
+
+Airdrop SOL to the current wallet configured in `Naclac.toml`.
+
+```bash
+naclac airdrop [amount]
+```
+
+The default amount is `1.0` SOL.
+
+## logs
+
+Tail logs for workspace programs, a specific program, or the whole network.
+
+```bash
+naclac logs [program] [options]
+```
+
+| Flag | Description |
+| --- | --- |
+| `-p, --program <program>` | Program to follow; repeat for several |
+| `--all` | Stream all transactions across the entire cluster |
+
+## expand
+
+Expand macros in the target program using `cargo-expand`.
+
+```bash
+naclac expand [program] [options]
+```
+
+| Flag | Description |
+| --- | --- |
+| `-p, --program <program>` | Program to expand |
+| `-f, --features <features>` | Additional cargo features |
+| `-o, --output <path>` | File to write the expanded code to |
+
+## profile
+
+Profile compute unit usage of the program in real-time.
+
+```bash
+naclac profile [program] [options]
+```
+
+| Flag | Description |
+| --- | --- |
+| `-p, --program <program>` | Program to profile; repeat for several |
+| `--run-order` | Print rows in the order instructions ran instead of lowest-to-highest CU |
+
+## check
+
+Run `cargo clippy` against each program in the workspace.
+
+```bash
+naclac check [program] [options]
+```
+
+| Flag | Description |
+| --- | --- |
+| `-p, --program <program>` | Program to check; repeat for several |
+| `-f, --features <features>` | Additional cargo features |
+| `--test` | Lint the tests instead of the program |
+| `--deny-warnings` | Fail on any clippy warning |
+| `--show-output` | Stream cargo's own compilation output |

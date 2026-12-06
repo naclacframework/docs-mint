@@ -1,0 +1,118 @@
+---
+title: "Cross-Program Invocation (CPI)"
+description: "Call other Solana programs from Naclac handlers using CpiHandle, generated CPI clients, and PDA signer seeds."
+sidebarTitle: "CPI"
+---
+
+Naclac provides a unified CPI layer that works across the Solana SDK and Pinocchio backends. You build an instruction, pass account handles, and optionally sign with PDA seeds, all with borrow-checked safety.
+
+## The CpiHandle wrapper
+
+At runtime, Naclac accounts are represented as `CpiHandle` (read-only) or `CpiHandleMut` (writable). These wrappers carry the account's borrow state so the CPI layer can verify that no conflicting borrows are active before the syscall.
+
+```rust core/src/cpi.rs
+pub struct CpiAccount<'a> {
+    pub handle: crate::prelude::CpiHandle<'a>,
+    pub is_signer: bool,
+    pub is_writable: bool,
+}
+```
+
+When you declare an account in an accounts struct, Naclac already knows whether it is mutable. Converting it to a handle for a CPI call is a zero-cost operation.
+
+## Generated CPI clients
+
+The client generator emits a CPI trait for every instruction in the target program's IDL. Enable the `cpi` feature in your program's `Cargo.toml` to include the generated client.
+
+```toml Cargo.toml
+[features]
+default = ["pinocchio", "bytemuck"]
+cpi = ["dep:naclac-lang"]
+```
+
+The generated trait provides three methods per instruction:
+
+- `ix_name`: unsigned call with no signers
+- `ix_name_signed`: call with signer seeds
+- `ix_name_with_remaining_accounts`: call with extra accounts appended at runtime
+
+```rust tests/cpi/variants/caller/src/instructions/call_authorized_increment.rs
+use cpi_callee_client::{CpiCallee, AuthorizedIncrementCpi};
+
+pub fn call_authorized_increment(ctx: Context<CallAuthorizedIncrement>) -> Result {
+    ctx.accounts.caller_authority.with_signer_seeds(|signer| {
+        ctx.accounts.callee_program.authorized_increment_signed(
+            cpi_callee_client::instructions::AuthorizedIncrementCpiAccounts {
+                counter: ctx.accounts.counter.to_cpi_handle_mut(),
+                authority: ctx.accounts.caller_authority.to_cpi_handle(),
+            },
+            signer,
+        )
+    })?;
+    Ok(())
+}
+```
+
+The generated builder constructs the instruction data from the program's discriminator and serialized arguments, then routes to the correct backend invoke helper.
+
+## Signing CPIs with PDA seeds
+
+PDAs cannot sign transactions directly, but they can sign CPIs when you provide their seeds. Use `SignerSeeds` to bundle the seeds, then pass the resulting `CpiSigner` to the signed CPI method.
+
+```rust core/src/cpi.rs
+let seeds = SignerSeeds::new([b"vault".as_ref(), &id.to_le_bytes(), &[bump]]);
+let signers = [seeds.signer()];
+invoke_signed(&instruction, &account_handles, &signers)?;
+```
+
+The accounts struct for a signed CPI often includes the PDA itself so the handler can read its bump or other state, and the seeds are reconstructed from the same constant and dynamic values used to derive the PDA.
+
+## System program helpers
+
+Naclac wraps the System Program's `Transfer` and `CreateAccount` instructions with borrow-checked helpers that work on both backends.
+
+```rust core/src/system_program.rs
+// Transfer lamports between two mutable accounts
+transfer(from_handle, to_handle, lamports)?;
+
+// Create an account, prefund-aware (falls back to CreateAccountAllowPrefund when the account already holds lamports)
+create_account(from_handle, to_handle, system_program_handle, lamports, space, owner)?;
+```
+
+These helpers are what `#[account(init, ...)]` invokes under the hood. You can also call them directly in custom handlers when you need fine-grained control over account creation.
+
+## Interface accounts
+
+When a field must accept one of several possible program IDs, use `Interface<T>`. The `TokenInterface` type, for example, accepts both the SPL Token program and the Token-2022 program.
+
+```rust tests/interface/variants/src/instructions/check_token_interface.rs
+#[derive(Accounts)]
+pub struct CheckTokenInterface {
+    pub token_program: Interface<TokenInterface>,
+}
+```
+
+At validation time, the framework checks that the account is executable and that its address matches one of the IDs declared by the interface trait. This removes the need for branching on `token_program.key` inside the instruction body.
+
+## Invoke helpers by backend
+
+The CPI module exposes backend-specific helpers through the same prelude.
+
+### Solana backend
+
+- `invoke` / `invoke_signed`: checked CPI via `solana_cpi`
+- `invoke_signed_paired`: fixed-size, no-allocation checked CPI for up to 8 accounts
+- `invoke_signed_paired_slice`: runtime-sized variant of the above
+
+### Pinocchio backend
+
+- `invoke_signed_pinocchio`: checked CPI via `pinocchio::cpi`
+- `invoke_signed_pinocchio_paired`: paired-account checked CPI
+- `invoke_signed_pinocchio_paired_array`: compile-time fixed count, loop-unrolled
+- `invoke_signed_pinocchio_paired_array_builtin`: same for built-in programs like System
+
+All `_unchecked` variants skip the borrow check for callers that have already established borrow safety.
+
+## Testing CPI end to end
+
+The `tests/cpi` suite contains a caller and callee pair. The caller's `call_authorized_increment` CPI exercises signing with a PDA, while `call_system_transfer` exercises a direct System Program invocation. The generated Rust client is consumed by both the on-chain caller and the off-chain test, confirming that the same CPI trait works in both contexts.

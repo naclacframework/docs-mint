@@ -1,0 +1,121 @@
+---
+title: "Events"
+description: "Emit on-chain events with"
+sidebarTitle: "Events"
+---
+
+Naclac programs emit structured events that clients decode from transaction logs or inner instruction traces. You define events as plain structs, emit them in handlers, and consume them through type-safe listeners in the generated client SDK.
+
+## Defining events
+
+Annotate a struct with `#[event]` to register it in the program's IDL and generate its discriminator.
+
+```rust tests/events/variants/heap/src/events.rs
+#[event]
+pub struct CounterIncremented {
+    pub new_count: u64,
+}
+```
+
+The discriminator defaults to `sha256("event:CounterIncremented")[..8]`. You can override it with `#[event(discriminator = [...])]`.
+
+## Emitting log-based events
+
+Inside an instruction handler, use the `emit!` macro to write the event to the transaction log via `sol_log_data`.
+
+```rust tests/events/variants/heap/src/instructions/increment_counter.rs
+pub fn increment_counter(ctx: Context<IncrementCounter>) -> Result {
+    ctx.accounts.counter.count += 1;
+    let new_count = ctx.accounts.counter.count;
+    emit!(CounterIncremented { new_count });
+    Ok(())
+}
+```
+
+Clients parse these logs by scanning for the event discriminator and decoding the remaining bytes.
+
+## Emitting CPI-based events
+
+For programs that need events discoverable through inner instruction traces rather than text logs, use `#[event_cpi]` and `emit_cpi!`. The event is emitted as a self-CPI carrying a fixed dispatch tag followed by the event discriminator and payload.
+
+```rust tests/events/variants/heap/src/instructions/event_cpi_emit.rs
+#[event_cpi]
+#[derive(Accounts)]
+pub struct EventCpiEmit {}
+
+pub fn event_cpi_emit(ctx: Context<EventCpiEmit>) -> Result {
+    emit_cpi!(CounterIncremented { new_count: 7u64 });
+    Ok(())
+}
+```
+
+`#[event_cpi]` on the accounts struct tells the derive macro to include the `event_authority` PDA and the program account that `emit_cpi!` needs. The inner instruction is signed by the `event_authority` PDA derived from `b"__event_authority"`.
+
+### Log-based vs. CPI-based events
+
+| Aspect | `emit!` | `emit_cpi!` |
+| --- | --- | --- |
+| Transport | `sol_log_data` syscall | Signed self-CPI |
+| Client discovery | Parse program logs | Parse inner instructions |
+| CU cost | Lower | Higher (CPI overhead) |
+| Use case | Simple off-chain indexing | On-chain composability, precise traceability |
+
+## Client event consumption
+
+The TypeScript client SDK supports two patterns for receiving events.
+
+### addEventListener
+
+Register a callback that fires each time the event appears in a transaction log.
+
+```typescript
+const listenerId = program.addEventListener("CounterIncremented", (event) => {
+  console.log("New count:", event.newCount);
+});
+```
+
+### waitForEvent
+
+Wait for a specific event within a timeout. Auto-generated clients also expose a dedicated method per event type.
+
+```typescript
+const eventPromise = client.waitForCounterIncremented({ timeoutMs: 10000 });
+await client.increment({}).accounts({ ... }).rpc();
+const event = await eventPromise;
+console.log("Event captured:", event);
+```
+
+The Rust client provides the same capability through `parse_events_zero_copy` on transaction metadata.
+
+```rust tests/events/variants/pin/tests/events_test.rs
+let events: Vec<CounterIncremented> = tx_meta
+    .parse_events_zero_copy()
+    .expect("failed to parse events");
+assert_eq!(events[0].new_count, 1);
+```
+
+Both log-based and CPI-based events are decoded by the same `parse_events_zero_copy` path. CPI events are reconstructed from inner instructions; log events are read from the program log output.
+
+## Testing events
+
+The events test suite confirms round-trip correctness across multiple emissions. After `init_counter`, each `increment_counter` emits one `CounterIncremented` event. Tests parse the transaction metadata and assert that the payload reflects the updated account state, not a stale cached value.
+
+```rust tests/events/variants/pin/tests/events_test.rs
+let tx_meta_2 = build_increment_counter(&provider, PROGRAM_ID, IncrementCounterAccounts { counter: counter_pda })
+    .send_and_confirm()
+    .expect("second increment should succeed");
+
+let events_2: Vec<CounterIncremented> = tx_meta_2
+    .parse_events_zero_copy()
+    .expect("failed to parse events");
+assert_eq!(events_2[0].new_count, 2);
+```
+
+The event-CPI test suite additionally asserts that the inner instruction carries the correct program ID, accounts, and payload bytes.
+
+```rust tests/events/variants/pin/tests/event_cpi_emit_test.rs
+let inner = meta.inner_instructions.as_ref().expect("inner instructions must be present");
+assert_eq!(inner.len(), 1);
+assert_eq!(inner[0].program_id, PROGRAM_ID);
+assert_eq!(inner[0].data[..EVENT_DISPATCH_TAG.len()], EVENT_DISPATCH_TAG);
+```

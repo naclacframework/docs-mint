@@ -1,0 +1,100 @@
+---
+title: "nacvm"
+description: "Naclac Version Manager: install, switch between, and manage multiple versions of the naclac CLI."
+sidebarTitle: "nacvm"
+---
+
+The Naclac Version Manager (`nacvm`) lets you install multiple versions of the `naclac` CLI and switch between them. This is useful when you need to pin a specific release for reproducible builds or when testing pre-release features.
+
+## Installation
+
+On Unix systems, run the install script:
+
+```bash
+curl -sL https://raw.githubusercontent.com/naclacframework/naclac-fw/main/.github/scripts/install-nacvm.sh | sh
+```
+
+The script detects your platform (`x86_64-unknown-linux-gnu` or `aarch64-apple-darwin`), downloads the latest stable release from GitHub, extracts `nacvm` into `~/.nacvm/bin`, and adds it to your shell profile if needed. On Windows, use `install-nacvm.ps1` instead.
+
+After installation, reload your shell or run:
+
+```bash
+source ~/.bashrc  # or ~/.zshrc
+hash -r
+```
+
+## Where versions are stored
+
+`nacvm` keeps everything under `~/.nacvm`:
+
+- `~/.nacvm/versions/<version>/bin/naclac`: the actual binary for a version
+- `~/.nacvm/bin/naclac`: a symlink (Unix) or wrapper script (Windows) that points to the active version
+
+The `naclac` command you run is this router. Switching versions only updates the router target; no files are moved or reinstalled.
+
+## Commands
+
+### install
+
+Install a specific version:
+
+```bash
+nacvm install 0.2.0
+```
+
+Install the latest stable release:
+
+```bash
+nacvm install latest
+```
+
+If the version is already present, the command reports it and exits. Pre-release versions are accepted if you specify the exact tag.
+
+### use
+
+Switch to an installed version:
+
+```bash
+nacvm use 0.2.0
+nacvm use latest
+```
+
+If the version is not installed, the command tells you to run `nacvm install` first. On Unix, this updates the symlink in `~/.nacvm/bin/naclac`. On Windows, it rewrites `naclac.cmd` and `naclac.ps1` wrappers.
+
+### list
+
+List all installed versions and highlight the active one:
+
+```bash
+nacvm list
+```
+
+Example output:
+
+```text
+* 0.2.0 (active)
+  0.1.0
+```
+
+### uninstall
+
+Remove a version from disk:
+
+```bash
+nacvm uninstall 0.1.0
+```
+
+This deletes `~/.nacvm/versions/0.1.0/` and its contents. If the version was active, the router is left pointing to a missing binary; run `nacvm use` to switch to another version.
+
+## PATH setup
+
+The install script attempts to add `~/.nacvm/bin` to your shell profile (`~/.bashrc`, `~/.zshrc`, or `~/.profile`). If you prefer to manage PATH manually, add:
+
+```bash
+export PATH="$PATH:$HOME/.nacvm/bin"
+```
+
+## Next steps
+
+- Install the CLI via the version manager, then follow [Installation](/installation) to set up the rest of your toolchain.
+- Read the CLI overview at [CLI overview](/cli/overview).

@@ -1,0 +1,226 @@
+---
+title: "Account Constraints"
+description: "Complete reference for every"
+sidebarTitle: "Account Constraints"
+---
+
+The `#[account(...)]` attribute controls how the framework validates, creates, and protects each field in a `#[derive(Accounts)]` struct. Constraints are evaluated during account loading, before your handler runs.
+
+## Constraint reference
+
+The following constraints are parsed in `derive/src/accounts/field/parser/attrs.rs` and supported on every runtime and layout.
+
+### Access and mutability
+
+| Constraint | Description |
+| --- | --- |
+| `mut` | Requires `is_writable` on the transaction. The framework rejects the instruction if the account is not flagged writable. |
+| `signer` | Requires `is_signer` on the transaction. Also enforced by the `Signer` wrapper itself. |
+| `dup` | Marks the field as the duplicate-mutable alias of an earlier field with the same type. Used internally; prefer `unsafe(alias)` when needed. |
+| `unsafe(alias)` | Opts out of the duplicate-mutable-account protection for this field. Required when two mutable fields are intentional aliases. |
+
+### Account creation
+
+| Constraint | Description |
+| --- | --- |
+| `init` | Creates the account through a System Program CPI if it does not already exist. Requires `payer` and `space`, and (for PDAs) `seeds` and optionally `bump`. |
+| `init_if_needed` | Same as `init`, but silently leaves the account untouched if it already exists. Use a sentinel check in the handler to detect whether initialization ran. |
+| `init_unchecked` | Like `init`, but omits the existence check. Use only when you have already verified the account state. |
+| `payer = <field>` | Names the `Signer` that pays rent for an `init` or `init_if_needed` account. |
+| `space = <expr>` | Sets the allocation size in bytes for `init`. You may omit it when the framework can compute the size automatically. |
+
+### PDA constraints
+
+| Constraint | Description |
+| --- | --- |
+| `seeds = [..]` | Declares the PDA seeds as a literal array or as a typed call like `Counter::seeds()`. |
+| `seeds = Type::seeds(..)` | Uses the seeds defined by `#[seeds]` on an `#[account]` struct or by `#[derive(Seeds)]`. |
+| `bump` | Discovers the canonical bump at runtime and stores it in `ctx.bumps.<field>`. |
+| `bump = <expr>` | Uses an explicit bump value passed as an instruction argument or read from another field. |
+| `seeds::program = <expr>` | Derives the PDA against a different program ID (for example, the System Program), not the current program. |
+
+### Ownership and identity
+
+| Constraint | Description |
+| --- | --- |
+| `owner = <expr>` | Checks that the account's owning program matches the given address or field. |
+| `address = <expr>` | Checks that the account's own public key matches the given address or expression. |
+| `executable` | Requires the account to be marked executable. |
+
+### Relations and custom checks
+
+| Constraint | Description |
+| --- | --- |
+| `<field> = <expr>` | Relational constraint: checks that the named field of the account data (for example, `admin`) equals the value of another field or expression. |
+| `<field> = <expr> @ Error` | Same as above, but returns a custom error instead of the default `NaclacError::Unauthorized`. |
+| `constraint = <expr>` | Arbitrary boolean expression evaluated after all other constraints. Returns `NaclacError::ConstraintViolated` on failure. |
+
+### Lifecycle
+
+| Constraint | Description |
+| --- | --- |
+| `close = <field>` | Drains lamports to the named destination, zeroes data, and reassigns ownership to the System Program. |
+| `rent_exempt` | Requires the account's lamport balance to meet the rent-exempt minimum for its current data length. |
+| `realloc = <expr>` | Resizes the account to a new space value. Requires `realloc::payer = <field>` to fund the change. |
+| `realloc::grow_only` | Prevents shrinking when combined with `realloc`. |
+| `realloc::any_of = [TypeA, TypeB]` | Restricts realloc to a fixed set of known account types. |
+
+### Token namespaces
+
+| Namespace | Keys | Description |
+| --- | --- | --- |
+| `token::mint = <field>` | `mint`, `authority`, `token_program` | Validates or creates a Token account. |
+| `mint::decimals = <expr>` | `decimals`, `authority`, `freeze_authority`, `token_program` | Validates or creates a Mint account. |
+| `associated_token::mint = <field>` | `mint`, `authority`, `bump`, `token_program` | Validates or creates an Associated Token Account. The address is a PDA derived from `authority`, `mint`, and `token_program`. |
+
+## Examples
+
+### Create a PDA with explicit space
+
+```rust tests/accounts-constraints/variants/zc/src/instructions/init_vault.rs
+#[derive(Accounts)]
+pub struct InitVault {
+    #[account(mut)]
+    pub payer: Signer,
+
+    #[account(
+        init,
+        payer = payer,
+        space = 8 + core::mem::size_of::<Vault>(),
+        seeds = [SEED_VAULT],
+        bump
+    )]
+    pub vault: Account<Vault>,
+
+    pub system_program: Program<System>,
+}
+```
+
+### Idempotent initialization
+
+```rust tests/accounts-constraints/variants/zc/src/instructions/init_if_needed_ledger.rs
+#[derive(Accounts)]
+pub struct InitIfNeededLedger {
+    #[account(mut)]
+    pub payer: Signer,
+
+    #[account(
+        init_if_needed,
+        payer = payer,
+        seeds = [SEED_LEDGER],
+        bump
+    )]
+    pub ledger: Account<Ledger>,
+
+    pub system_program: Program<System>,
+}
+
+pub fn init_if_needed_ledger(ctx: Context<InitIfNeededLedger>, value: u64) -> Result {
+    let ledger = &mut ctx.accounts.ledger;
+    if ledger.value == 0 {
+        ledger.value = value;
+    }
+    Ok(())
+}
+```
+
+### Custom error on a relation
+
+```rust tests/accounts-constraints/variants/zc/src/instructions/related_vault_custom_error.rs
+#[derive(Accounts)]
+pub struct RelatedVaultCustomError {
+    #[account(mut, admin = authority @ VaultError::WrongAdmin)]
+    pub vault: Account<Vault>,
+
+    pub authority: Signer,
+}
+```
+
+### Close an account
+
+```rust tests/accounts-constraints/variants/zc/src/instructions/close_vault.rs
+#[derive(Accounts)]
+pub struct CloseVault {
+    #[account(mut)]
+    pub payer: Signer,
+
+    #[account(mut, close = payer)]
+    pub vault: Account<Vault>,
+}
+```
+
+### Realloc with payer
+
+```rust tests/realloc/variants/src/instructions/resize_growable.rs
+#[derive(Accounts)]
+#[instruction(new_space: u64)]
+pub struct ResizeGrowable {
+    #[account(mut)]
+    pub payer: Signer,
+
+    #[account(
+        mut,
+        seeds = [SEED_GROWABLE],
+        bump,
+        realloc = new_space as usize,
+        realloc::payer = payer
+    )]
+    pub growable: Account<Growable>,
+
+    pub system_program: Program<System>,
+}
+```
+
+### External program PDA
+
+```rust tests/accounts-constraints/variants/zc/src/instructions/check_external_pda.rs
+#[derive(Accounts)]
+#[instruction(bump: u8)]
+pub struct CheckExternalPda {
+    #[account(
+        seeds = [SEED_EXTERNAL_PDA, authority.address().as_ref()],
+        bump = bump,
+        seeds::program = naclac_lang::prelude::SYSTEM_PROGRAM_ID
+    )]
+    pub target: UncheckedAccount,
+
+    pub authority: UncheckedAccount,
+}
+```
+
+### Rent exemption check
+
+```rust tests/accounts-constraints/variants/zc/src/instructions/check_rent_exempt.rs
+#[derive(Accounts)]
+pub struct CheckRentExempt {
+    #[account(rent_exempt)]
+    pub target: UncheckedAccount,
+}
+```
+
+## Duplicate mutable account protection
+
+The framework rejects any transaction that passes the same address into two mutable slots (or into one mutable and one marked `init`) unless one of them carries `unsafe(alias)`. This protects against accidental double-spend or double-mutation bugs. `dup` fields are also checked: if a field is declared `dup`, it must match the type and mutability of the earlier field it aliases.
+
+## The `#[instruction]` attribute
+
+When a constraint expression refers to an instruction argument, place `#[instruction(arg1: Type, arg2: Type)]` above `#[derive(Accounts)]` so the macro knows the argument names and types.
+
+```rust tests/accounts-constraints/variants/zc/src/instructions/check_external_pda.rs
+#[derive(Accounts)]
+#[instruction(bump: u8)]
+pub struct CheckExternalPda {
+    #[account(
+        seeds = [SEED_EXTERNAL_PDA, authority.address().as_ref()],
+        bump = bump,
+        seeds::program = SYSTEM_PROGRAM_ID
+    )]
+    pub target: UncheckedAccount,
+
+    pub authority: UncheckedAccount,
+}
+```
+
+---
+
+Next steps: read about [PDAs](/concepts/pdas) to understand how seeds and bumps work in depth.

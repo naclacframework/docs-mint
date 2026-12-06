@@ -1,0 +1,126 @@
+---
+title: "On-chain program metadata"
+description: "Upload your IDL and security.json to Solana's Program Metadata Program so explorers display your program name, logo, and contacts."
+sidebarTitle: "On-chain metadata"
+---
+
+Solana's Program Metadata Program lets you attach discoverable metadata to a deployed program. Naclac exposes this through two CLI commands: `naclac idl` and `naclac security`.
+
+## IDL metadata
+
+Uploading your IDL makes it readable by explorers, client libraries, and verification tools.
+
+### Upload or update
+
+```bash
+naclac idl upload counter
+naclac idl upload counter --force       # replace even if unchanged
+naclac idl upload --show-output         # list every transaction signature
+```
+
+The CLI compresses the IDL with zlib, then writes it to the program's canonical metadata PDA via the Program Metadata Program. If the account already exists, it is updated in place. If it already holds exactly the same content, the upload is skipped unless `--force` is passed.
+
+### Fetch
+
+```bash
+naclac idl fetch counter                # write to artifacts/onchain-idl/counter.json
+naclac idl fetch counter --stdout       # print to stdout
+naclac idl fetch counter --raw          # keep the on-chain form
+naclac idl fetch counter --name my_idl --dir ./idl
+```
+
+Fetch decompresses the stored payload, converts it back to the local IDL format when possible, and writes it to a file (or prints it).
+
+### Lock
+
+```bash
+naclac idl set-immutable counter
+naclac idl set-immutable counter --yes  # skip the confirmation prompt
+```
+
+Making the IDL immutable prevents any future upload, set-authority, trim, or close on the metadata account. This action cannot be undone.
+
+### Close
+
+```bash
+naclac idl close counter
+naclac idl close counter --destination <ADDRESS>
+```
+
+Close permanently deletes the metadata account and refunds its rent.
+
+### Trim
+
+```bash
+naclac idl trim counter
+naclac idl trim counter --destination <ADDRESS>
+```
+
+Trim resizes the account down to the minimum rent-exempt size and refunds the excess lamports.
+
+### Change authority
+
+```bash
+naclac idl set-authority counter --new-authority <PUBKEY>
+naclac idl set-authority counter --remove
+```
+
+The authority controls who can upload, trim, close, or set-immutable the metadata. By default, the program's upgrade authority is allowed. You can also remove the authority entirely.
+
+## Security metadata
+
+`security.json` tells Solana Explorer your program's name, logo, security contacts, and policy URL. Naclac scaffolds a template when you create a new program.
+
+### Required fields
+
+| Field | Type | Example |
+| --- | --- | --- |
+| `name` | string | `"my_program"` |
+| `project_url` | https URL | `"https://example.com"` |
+| `contacts` | array of strings | `["email:security@example.com"]` |
+| `policy` | https URL | `"https://example.com/policy"` |
+
+### Optional fields
+
+| Field | Type |
+| --- | --- |
+| `logo` | https URL |
+| `description` | string |
+| `version` | string |
+| `sdk` | string |
+| `preferred_languages` | array of strings |
+| `encryption` | https URL |
+| `source_code` | https URL |
+| `source_release` | string |
+| `source_revision` | string |
+| `auditors` | array of https URLs |
+| `acknowledgements` | https URL |
+| `notification` | https URL |
+| `expiry` | `"2027-11-29T00:00:00Z"` |
+
+### Upload
+
+```bash
+naclac security upload counter
+naclac security upload counter --force
+naclac security upload counter --yes
+```
+
+The CLI validates every field before uploading. URLs must use `https://`. If any value still contains the scaffold placeholder `REPLACE_ME`, the upload is rejected with the field names listed.
+
+When replacing existing on-chain content, the CLI shows a diff of changed, added, and removed fields and asks for confirmation, unless you pass `--yes`.
+
+## Program Metadata Program
+
+Both `naclac idl` and `naclac security` use Solana's Program Metadata Program. On a local validator, the program is not present by default. Start the validator with:
+
+```bash
+--clone-upgradeable-program <PROGRAM_METADATA_ID> --url devnet --reset
+```
+
+After that, local IDL and security uploads work the same as on devnet or mainnet.
+
+## Next steps
+
+- Verify deterministic builds with [naclac verify](/guides/deploying)
+- Profile compute costs with [naclac profile](/guides/compute-profiling)

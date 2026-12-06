@@ -1,0 +1,124 @@
+---
+title: "Deploying and upgrading programs"
+description: "Build, deploy, upgrade, verify, and manage program keys with the Naclac CLI."
+sidebarTitle: "Deploying"
+---
+
+The Naclac CLI wraps `solana program deploy` and adds IDL uploads, keypair management, and deterministic verification. Deployment targets are read from `Naclac.toml`.
+
+## Configure your target cluster
+
+Set the cluster and wallet in `Naclac.toml`:
+
+```toml
+[provider]
+cluster = "devnet"
+wallet = "~/.config/solana/id.json"
+
+[programs.devnet]
+counter = "3ssHbWJWpTnjkVjycjTecdnfSN4STz3iENDdLw8o6gdM"
+```
+
+The CLI uses `[provider] cluster` as the RPC endpoint and `[provider] wallet` as the signer.
+
+## Build
+
+Compile every program in the workspace:
+
+```bash
+naclac build
+naclac build counter                    # build one program
+naclac build --show-output              # stream cargo output
+naclac build -p counter -p escrow       # build several
+```
+
+`naclac build` produces the `.so` binary in `artifacts/deploy/` and regenerates the IDL JSON.
+
+## Deploy
+
+Deploy all programs listed under `[programs.<cluster>]`:
+
+```bash
+naclac deploy
+naclac deploy counter                   # deploy one program
+naclac deploy --no-idl                 # deploy without uploading the IDL
+naclac deploy --force-idl              # rewrite the on-chain IDL even if unchanged
+naclac deploy --show-output            # stream solana-cli output
+```
+
+The CLI checks that the compiled `.so` exists, verifies the program address against `Naclac.toml`, and then uploads or updates the IDL through Solana's Program Metadata Program unless `--no-idl` is passed.
+
+## Upgrade
+
+Upgrade an already-deployed program from its compiled `.so`, a file path, or a staged buffer:
+
+```bash
+naclac upgrade counter
+naclac upgrade counter --filepath ./my_program.so
+naclac upgrade counter --buffer <BUFFER_ADDRESS>
+naclac upgrade --no-idl
+```
+
+The CLI validates that the target is deployed, checks ID sync, and then runs `solana program deploy --program-id` or `solana program upgrade`. The IDL is updated afterward unless you pass `--no-idl`.
+
+## Verify
+
+Verify that a local build matches the on-chain bytecode exactly:
+
+```bash
+naclac verify counter
+```
+
+This command:
+
+1. Runs `cargo build-sbf` inside a Docker container (`ellipsislabs/solana:latest`) for a deterministic build
+2. Computes the SHA-256 of the local `.so`
+3. Dumps the on-chain program with `solana program dump`
+4. Compares the hashes (accounting for deploy padding)
+
+A mismatch means the deployed binary does not match your local source. Docker must be installed and running.
+
+## Keypair tools
+
+Generate a vanity program address that starts or ends with chosen characters:
+
+```bash
+naclac keygen grind --starts-with NaC
+naclac keygen grind --ends-with xyz --ignore-case
+naclac keygen grind --random-address
+```
+
+The search runs on every CPU core. Patterns are limited to six fixed characters total. The resulting keypair is written to `<address>.json` in the current folder.
+
+When you run `naclac init` or `naclac add`, the CLI asks whether you want a random address or a vanity one. You can answer with flags instead:
+
+```bash
+naclac init my_program --starts-with NaC
+naclac add my_program --random-address
+```
+
+## Airdrop
+
+Request SOL from the cluster faucet:
+
+```bash
+naclac airdrop 2
+```
+
+This calls `solana airdrop` against the cluster in `Naclac.toml`.
+
+## Program addresses
+
+Each program address is stored in three places:
+
+1. The keypair file at `artifacts/deploy/<name>-keypair.json`
+2. The `declare_id!` macro in the program's `lib.rs`
+3. The `[programs.<cluster>]` table in `Naclac.toml`
+
+`naclac build` checks that all three match. If they diverge, the CLI reports the mismatch so you can fix it before deploying.
+
+## Next steps
+
+- Upload your IDL on chain with [naclac idl](/guides/on-chain-metadata)
+- Publish security metadata with [naclac security](/guides/on-chain-metadata)
+- Profile compute costs with [naclac profile](/guides/compute-profiling)

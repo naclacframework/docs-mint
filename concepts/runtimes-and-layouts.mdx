@@ -1,0 +1,190 @@
+---
+title: "Runtimes and data layouts"
+description: "Choose a Solana runtime and account-data layout in Naclac, and understand the constraints and compute-unit trade-offs of each combination."
+sidebarTitle: "Runtimes and layouts"
+keywords:
+  - "runtime"
+  - "pinocchio"
+  - "solana"
+  - "bytemuck"
+  - "zero-copy"
+  - "wincode"
+  - "borsh"
+  - "serialization"
+  - "compute units"
+---
+
+Every Naclac program selects exactly one runtime and exactly one account-data layout. These choices are independent: you can pair the Pinocchio runtime with zero-copy bytemuck accounts, or the Solana runtime with Wincode serialization, or any other valid combination. The runtime determines which low-level Solana API surface your program links against, while the layout determines how account data and instruction arguments are encoded and decoded on chain.
+
+## Runtimes
+
+### Pinocchio (default)
+
+Naclac uses Pinocchio as the default runtime. This is a `no_std` environment that links against the Pinocchio syscall wrappers and avoids the standard Solana SDK entrypoint. Programs built for Pinocchio are leaner and consume fewer compute units because they bypass the SDK's heap allocations and extra indirection.
+
+Pinocchio is selected when you declare `naclac-lang` as a dependency without disabling default features, or when you explicitly forward the `pinocchio` feature from your program crate to `naclac-lang`.
+
+### Solana SDK
+
+The standard Solana runtime links against `solana-account-info`, `solana-program-error`, and the other Solana SDK crates. It supports a heap allocator and the full set of SDK abstractions, which is required when you use the `borsh` layout because Borsh deserialization currently needs a heap-allocating decoder.
+
+To select the Solana runtime, disable default features on `naclac-lang` in your program `Cargo.toml` and add `solana` to your default features:
+
+```toml Cargo.toml
+[features]
+default = ["solana", "bytemuck"]
+solana = ["naclac-lang/solana"]
+bytemuck = ["naclac-lang/bytemuck"]
+
+[dependencies]
+naclac-lang = { version = "0.1.0", default-features = false }
+```
+
+Exactly one runtime must be active. If neither `solana` nor `pinocchio` is enabled, `naclac-core` emits a compile error telling you to choose one.
+
+## Account-data layouts
+
+### Bytemuck (zero-copy)
+
+The `bytemuck` layout maps account data directly into `#[repr(C, packed)]` structs with no deserialization step. The `#[account]` macro generates `Pod` and `Zeroable` impls via `bytemuck`, and `Account<T>` validates the discriminator and reinterprets the bytes as `&T` or `&mut T`.
+
+This is the most compute-efficient layout because it avoids copying bytes into a heap-allocated value. It is available on both the Pinocchio and Solana runtimes.
+
+Constraints that apply to `bytemuck` accounts:
+
+- Structs must have no padding and alignment 1. Naclac emits compile-time assertions that verify this.
+- Every field type must itself be `Pod`. If you add a non-Pod field, compilation fails with a layout error from the generated checks.
+- `Vec` and `String` fields are rejected at compile time for `#[account]` structs because they cannot be safely stored in zero-copy memory. Use `FixedVec<T, N>`, `FixedString<N>`, or a fixed-size array instead.
+- Enums stored in zero-copy accounts need a separate `ZcCodec` path that validates the tag and every nested value before reinterpreting bytes.
+
+### Wincode
+
+The `wincode` layout uses heap-allocated accounts and arguments serialized with Wincode. It is available on both runtimes. Wincode is a compact binary format that does not rely on a heap allocator for the serialization itself, but the decoded values live on the heap because they can contain dynamically sized types such as `Vec` and `String`.
+
+The `#[account]` macro derives `SchemaWrite` and `SchemaRead` for Wincode, and `Account<T>` deserializes by reading the discriminator and then calling `wincode::config::deserialize_into`.
+
+### Borsh
+
+The `borsh` layout derives `BorshSerialize` and `BorshDeserialize` for account and event structs. It is only available on the Solana runtime because Borsh decoding currently requires a heap-allocating implementation that Pinocchio does not provide.
+
+When you select `borsh`, `#[account]` fields can use `Vec` and `String` without the fixed-size restrictions that apply to `bytemuck`. You must still add `#[max_len(N)]` to dynamic fields if the framework needs to compute `SPACE` automatically for an `init` constraint.
+
+Exactly one layout must be active. `naclac-core` emits a compile error when zero, two, or all three layout features are enabled at once:
+
+```text
+naclac-core: the bytemuck and borsh features are mutually exclusive
+```
+
+It also errors if `borsh` is paired with `pinocchio`:
+
+```text
+naclac-core: the borsh feature is not available with the pinocchio runtime
+```
+
+## Feature configuration in program crates
+
+Your program crate must forward exactly one runtime feature and exactly one layout feature to `naclac-lang`. The examples in the framework's counter benchmark each demonstrate a valid combination.
+
+### Pinocchio + bytemuck (default)
+
+```toml examples/counter/programs/counter/Cargo.toml
+[features]
+default = ["bytemuck"]
+bytemuck = ["naclac-lang/bytemuck"]
+
+[dependencies]
+naclac-lang = { version = "0.1.0", path = "../../../../lang" }
+```
+
+### Solana + borsh
+
+```toml examples/counter/programs/counter_borsh/Cargo.toml
+[features]
+default = ["solana", "borsh"]
+solana = ["naclac-lang/solana"]
+borsh = ["naclac-lang/borsh"]
+
+[dependencies]
+naclac-lang = { version = "0.1.0", path = "../../../../lang", default-features = false }
+```
+
+### Solana + wincode
+
+```toml examples/counter/programs/counter_wincode/Cargo.toml
+[features]
+default = ["solana", "wincode"]
+solana = ["naclac-lang/solana"]
+wincode = ["naclac-lang/wincode"]
+
+[dependencies]
+naclac-lang = { version = "0.1.0", path = "../../../../lang", default-features = false }
+```
+
+### Pinocchio + wincode
+
+```toml examples/counter/programs/counter_wincode_pinocchio/Cargo.toml
+[features]
+default = ["wincode"]
+wincode = ["naclac-lang/wincode"]
+
+[dependencies]
+naclac-lang = { version = "0.1.0", path = "../../../../lang" }
+```
+
+### Solana + bytemuck
+
+```toml examples/counter/programs/counter_zc/Cargo.toml
+[features]
+default = ["solana", "bytemuck"]
+solana = ["naclac-lang/solana"]
+bytemuck = ["naclac-lang/bytemuck"]
+
+[dependencies]
+naclac-lang = { version = "0.1.0", path = "../../../../lang", default-features = false }
+```
+
+## CLI initialization
+
+When you create a new program with `naclac init`, the CLI prompts for a runtime and a layout unless you pass flags:
+
+```bash
+naclac init my-program --runtime pinocchio --mode bytemuck
+```
+
+The `--runtime` flag accepts `pinocchio` or `solana`. The `--mode` flag accepts `bytemuck`, `wincode`, or `borsh`. If you choose `borsh` with `pinocchio`, the CLI exits with an error telling you to use `wincode` or `bytemuck` instead, or to pass `--runtime solana`.
+
+## Compute-unit comparison
+
+The counter benchmark in `examples/counter` measures the same `initialize`, `increment`, and `decrement` instructions across all valid runtime and layout combinations.
+
+| Program | Runtime | Layout | initialize | increment | decrement |
+| --- | --- | --- | --- | --- | --- |
+| counter | pinocchio | bytemuck | 1446 | 443 | 447 |
+| counter_zc | solana | bytemuck | 2076 | 796 | 793 |
+| counter_wincode_pinocchio | pinocchio | wincode | 1476 | 512 | 514 |
+| counter_wincode | solana | wincode | 2121 | 905 | 902 |
+| counter_borsh | solana | borsh | 2231 | 987 | 984 |
+
+The results show two clear patterns. First, for a given layout, Pinocchio uses fewer compute units than the Solana runtime because it avoids SDK overhead. Second, for a given runtime, `bytemuck` is the cheapest layout, followed by `wincode`, and then `borsh`. The gap between `bytemuck` and `wincode` is smaller under Pinocchio (about 70 CUs on increment) than under the Solana runtime (about 110 CUs), but the zero-copy path still wins in every case.
+
+## Choosing a combination
+
+Use this checklist to decide which runtime and layout to start with.
+
+<Steps>
+  <Step title="Pick a runtime">
+    Choose **Pinocchio** for new programs that do not depend on SDK-specific behavior. It is the default and the most compute-efficient. Choose **Solana** only when you need the standard SDK entrypoint or when you want to use Borsh serialization.
+  </Step>
+  <Step title="Pick a layout">
+    Choose **bytemuck** when every account struct has a fixed size and you want the lowest compute cost. Choose **wincode** when you need dynamic fields such as `Vec` or `String` and still want low overhead on either runtime. Choose **borsh** only when you need ecosystem compatibility with other Borsh-based tools and can accept the Solana runtime.
+  </Step>
+  <Step title="Add the features to Cargo.toml">
+    Forward exactly one runtime and one layout to `naclac-lang` through your program's own feature flags. Never enable two layouts or two runtimes at once.
+  </Step>
+</Steps>
+
+If you later change your mind, switch the layout by editing the `default` features in your program's `Cargo.toml` and rebuilding. No source code changes are needed; the `#[account]`, `#[instruction_args]`, and `#[event]` macros emit code for all three layouts behind `#[cfg(...)]` gates, and the compiler keeps only the one your features select.
+
+---
+
+Next steps: learn how to define account structs in [Accounts](/concepts/accounts), or read the full constraint reference in [Account constraints](/concepts/account-constraints).

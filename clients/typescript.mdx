@@ -1,0 +1,156 @@
+---
+title: "TypeScript clients"
+description: "Use @naclac/client to interact with Naclac programs via generated SDKs, raw IDL Program objects, or re-exported Solana primitives."
+sidebarTitle: "TypeScript"
+---
+
+The `@naclac/client` npm package is the official TypeScript SDK for the Naclac framework. It supports three usage patterns: a fully typed generated client for your own programs, a dynamic `Program` wrapper for any standard IDL, and direct use of re-exported Solana primitives when you don't have an IDL at all.
+
+## Installation
+
+Install the package with your preferred package manager:
+
+```bash
+npm install @naclac/client
+# or
+yarn add @naclac/client
+# or
+pnpm add @naclac/client
+```
+
+The package exposes two entry points:
+
+- `@naclac-fw/client/kit` for the modern `@solana/kit` (v2) stack
+- `@naclac-fw/client/legacy` for the classic `@solana/web3.js` (v3) stack
+
+## Option A: generated client (recommended)
+
+When you build a program with the Naclac CLI, it generates a typed SDK under `artifacts/clients/typescript/src/generated/<program>/`. Import the generated class for the strongest type safety and convenience.
+
+### Kit example
+
+```typescript
+import * as naclac from "@naclac-fw/client/kit";
+import { NaclacCounterClient } from "./clients/src/generated/naclac_counter";
+
+const payer = await naclac.loadNodeWallet();
+const client = new NaclacCounterClient("devnet", payer);
+
+// Resolve PDAs automatically
+const counterPda = await client.getCounterAccountPda({});
+
+// Fetch strongly typed accounts
+const counterState = await client.fetchCounter(counterPda);
+console.log(`Current Count: ${counterState.count}`);
+
+// Send transactions
+await client
+  .increment({})
+  .accounts({ authority: payer.address, counterAccount: counterPda })
+  .rpc();
+
+// Listen to events
+const eventPromise = client.waitForCounterIncremented({ timeoutMs: 10000 });
+const event = await eventPromise;
+console.log("Event captured:", event);
+```
+
+### Legacy example
+
+```typescript
+import * as naclac from "@naclac-fw/client/legacy";
+import { NaclacCounterClient } from "./clients/src/generated/naclac_counter";
+
+const payer = await naclac.loadNodeWallet();
+const client = new NaclacCounterClient("devnet", payer);
+
+const counterPda = await client.getCounterAccountPda({});
+const counterState = await client.fetchCounter(counterPda);
+console.log(`Current Count: ${counterState.count}`);
+
+await client
+  .increment({})
+  .accounts({ authority: payer.publicKey, counterAccount: counterPda })
+  .rpc();
+```
+
+## Option B: raw IDL Program
+
+If you have a standard JSON IDL but no generated client, use `Program` dynamically. This also lets developers using other frameworks benefit from `@naclac/client` by dropping in their IDL.
+
+```typescript
+import * as naclac from "@naclac-fw/client/kit";
+import { IDL } from "../artifacts/idl/my_program";
+
+const provider = naclac.createProvider("devnet", wallet);
+const program = new naclac.Program(IDL, provider);
+
+// Call instructions dynamically
+const sig = await program.methods
+  .initialize()
+  .accounts({
+    payer: wallet.address,
+    systemProgram: naclac.SYSTEM_PROGRAM_ID,
+  })
+  .rpc();
+
+// Fetch accounts dynamically
+const data = await program.account.MyAccount.fetch(pdaAddress);
+
+// Listen to events dynamically
+const listenerId = program.addEventListener("MyEvent", (event) => {
+  console.log("Event detected:", event);
+});
+```
+
+### Program API
+
+- `program.methods.<instructionName>`: build a transaction for the named instruction
+- `program.account.<accountName>.fetch(address)`: fetch and deserialize a single account
+- `program.pda(accountName, seeds)`: resolve a PDA using the IDL schema
+- `program.addEventListener(eventName, callback)`: subscribe to on-chain events
+- `program.waitForEvent(eventName, options)`: return a promise that resolves on the next occurrence
+- `program.constants`: access IDL-defined constants
+
+## Option C: without an IDL
+
+Even without an IDL or generated client, `@naclac/client` re-exports powerful primitives from `gill` and `@solana/kit` so you can use it as a base layer for general Solana interactions.
+
+```typescript
+import * as naclac from "@naclac-fw/client/kit";
+
+const provider = naclac.createProvider("mainnet-beta");
+const wallet = await naclac.loadNodeWallet();
+
+const address = naclac.address("So11111111111111111111111111111111111111112");
+const ata = await naclac.getAssociatedTokenAddress(address, wallet.address);
+```
+
+## Providers
+
+Both Kit and Legacy support the same cluster strings: `"devnet"`, `"mainnet"`, `"localnet"`, `"litesvm"`, or a full `http(s)://` RPC URL. For `"litesvm"`, the SDK wires up a local LiteSVM provider that works in Node tests without a running validator.
+
+```typescript
+import * as naclac from "@naclac-fw/client/kit";
+
+const payer = await naclac.loadNodeWallet();
+const provider = naclac.createProvider("litesvm", payer);
+```
+
+## Account fetchers
+
+Generated Kit clients export `fetchXxx`, `fetchMaybeXxx`, `fetchAllXxx`, and `fetchAllMaybeXxx` functions for every account type. Legacy clients expose the same through `client.program.account.<name>.fetch()`.
+
+## Token helpers
+
+`@naclac/client` includes helpers for SPL Token and Token-2022:
+
+- `createMint(provider, mintSigner, tokenProgram, mintAuthority, decimals)`
+- `createAta(provider, mint, owner, tokenProgram)`
+- `getAssociatedTokenAddress(mint, owner)`
+- `mintTo(provider, mint, ata, authority, amount)`
+
+## Next steps
+
+- See how clients are generated from source in [Code generation](/clients/code-generation).
+- Learn how to test programs with generated clients in [Testing](/guides/testing).

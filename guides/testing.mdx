@@ -1,0 +1,207 @@
+---
+title: "Testing your programs"
+description: "Run Rust and TypeScript tests against a local LiteSVM, devnet, or mainnet using the Naclac CLI, generated clients, and custom test scripts."
+sidebarTitle: "Testing"
+---
+
+Naclac supports both Rust and TypeScript test suites, and lets you run them against a local LiteSVM, a live devnet, or mainnet RPC. Tests are configured in `Naclac.toml` under `[scripts]`.
+
+## Test scripts in Naclac.toml
+
+A typical workspace declares two scripts:
+
+```toml examples/counter/Naclac.toml
+[scripts]
+test-rust = "cargo test -- --show-output"
+test-node = "./node_modules/.bin/ts-mocha -p ./tsconfig.json --timeout 1000000 \"tests/**/*.ts\""
+```
+
+Run them with the CLI:
+
+```bash
+naclac test -r          # Rust tests (default)
+naclac test -n          # Node / TypeScript tests
+naclac test -r --show-output
+naclac test -r counter_test  # run a specific test file
+naclac test -r -p counter    # run tests for one program
+naclac test -a          # build and deploy before running tests
+```
+
+`-a` is useful for integration tests that need the latest program binary on chain.
+
+## Rust tests with the generated client
+
+Rust integration tests use the generated Rust client (`naclac-client` crate) and the `NaclacProvider`. Switch between backends by changing the cluster string.
+
+```rust examples/counter/programs/counter/tests/counter_test.rs
+use {
+    counter_client::{
+        get_counter_account_pda,
+        instructions::{build_initialize, build_increment, IncrementAccounts, InitializeAccounts},
+        state::{fetch_counter, Counter},
+        types::{CounterIncremented, PROGRAM_ID},
+    },
+    naclac_client::*,
+};
+
+#[test]
+fn test_counter_integration() {
+    let cluster = "devnet";
+    let payer = load_node_wallet().expect("Failed to load local Solana keypair");
+    let provider = NaclacProvider::new(cluster, payer).expect("Failed to construct NaclacProvider");
+
+    let program_id = PROGRAM_ID;
+    let (counter_pda, _bump) = get_counter_account_pda(&program_id);
+
+    build_initialize(
+        &provider,
+        program_id,
+        InitializeAccounts {
+            payer: provider.payer.address(),
+            counter_account: counter_pda,
+            system_program: Address::default(),
+        },
+    )
+    .log()
+    .send_and_confirm()
+    .unwrap();
+
+    let tx_meta = build_increment(
+        &provider,
+        program_id,
+        IncrementAccounts {
+            authority: provider.payer.address(),
+            counter_account: counter_pda,
+        },
+    )
+    .log()
+    .send_and_confirm()
+    .unwrap();
+
+    let counter_state: Counter = fetch_counter(&provider, &counter_pda)
+        .expect("Failed to fetch incremented counter account");
+    assert_eq!(counter_state.count, 1);
+
+    let captured_events: Vec<CounterIncremented> = tx_meta.parse_events_zero_copy()
+        .expect("Failed to parse events");
+    assert!(!captured_events.is_empty());
+}
+```
+
+The `naclac-client` crate has two features:
+
+- `rpc`: uses a real Solana RPC client (for devnet / mainnet)
+- `litesvm`: uses an in-process LiteSVM (for fast local tests)
+
+Change `let cluster = "devnet";` to `let cluster = "litesvm";` to run the same test locally without a network connection.
+
+## TypeScript tests with Kit or Legacy
+
+TypeScript tests use the generated TypeScript client and `@naclac/client`. Naclac supports two SDK flavors:
+
+- **Kit** (`@solana/kit`)
+- **Legacy** (`@solana/web3.js`)
+
+<Note>
+  Both test suites live side by side in the examples. Pick the one that matches your frontend stack.
+</Note>
+
+### Kit flavor
+
+```typescript examples/counter/tests/kit/counter.test.ts
+import * as naclac from "@naclac-fw/client/kit";
+import { CounterClient } from "../../artifacts/clients/typescript/src/generated/counter/client-kit";
+
+describe("Naclac Counter Test Suite (Kit)", () => {
+  let client: CounterClient;
+  let payer: naclac.KeyPairSigner;
+  let counterPda: naclac.Address;
+
+  before(async () => {
+    payer = await naclac.loadNodeWallet();
+    client = new CounterClient("litesvm", payer);
+    [counterPda] = await client.getCounterAccountPda({});
+  });
+
+  it("initializes and increments", async () => {
+    await client
+      .initialize({})
+      .accounts({ payer: payer.address, counterAccount: counterPda })
+      .rpc()
+      .catch(naclac.logError);
+
+    const txResult = await client
+      .increment({})
+      .accounts({ authority: payer.address, counterAccount: counterPda })
+      .rpc()
+      .catch(naclac.logError);
+
+    const stateAfter = await client.fetchCounter(counterPda);
+    console.log(`New Count: ${stateAfter.data.count}`);
+
+    const capturedEvents = await client.parseCounterIncrementedEventsFromTransaction(txResult!);
+    if (capturedEvents.length === 0) throw new Error("Event was not captured!");
+  });
+});
+```
+
+### Legacy flavor
+
+```typescript examples/counter/tests/legacy/counter.test.ts
+import * as naclac from "@naclac-fw/client/legacy";
+import { CounterClient } from "../../artifacts/clients/typescript/src/generated/counter/client-legacy";
+
+describe("Naclac Counter Test Suite (Legacy)", () => {
+  let client: CounterClient;
+  let payer: naclac.Keypair;
+  let counterPda: naclac.PublicKey;
+
+  before(async () => {
+    payer = await naclac.loadNodeWallet();
+    client = new CounterClient("litesvm", payer);
+    [counterPda] = await client.getCounterAccountPda({});
+  });
+
+  it("increments and verifies an event", async () => {
+    const txResult = await client
+      .increment({})
+      .accounts({ authority: payer.publicKey, counterAccount: counterPda })
+      .rpc()
+      .catch(naclac.logError);
+
+    const capturedEvents = await client.parseCounterIncrementedEventsFromTransaction({
+      logs: txResult!.logs,
+      innerInstructions: txResult!.innerInstructions,
+    });
+    if (capturedEvents.length === 0) throw new Error("Event was not captured!");
+  });
+});
+```
+
+## LiteSVM local testing
+
+LiteSVM is an in-process Solana VM that runs without a validator node. Naclac exposes it in three ways:
+
+1. **Rust**: `NaclacProvider::new("litesvm", payer)` from `naclac-client` with the `litesvm` feature
+2. **TypeScript**: pass `"litesvm"` as the cluster string to the generated client
+3. **Node native binding**: `@naclac-fw/litesvm` is a thin napi wrapper around the same Rust backend
+
+The TypeScript `createLiteSvmProvider` function auto-loads your workspace's deployed programs from `artifacts/deploy/` so your generated client works immediately.
+
+## Event verification in tests
+
+Both Rust and TypeScript clients can parse emitted events from transaction metadata:
+
+```rust
+let events: Vec<CounterIncremented> = tx_meta.parse_events_zero_copy().unwrap();
+```
+
+```typescript
+const events = await client.parseCounterIncrementedEventsFromTransaction(txResult);
+```
+
+## Next steps
+
+- Profile compute usage with [naclac profile](/guides/compute-profiling)
+- Deploy to devnet with [naclac deploy](/guides/deploying)
+- Read about [IDL on-chain metadata](/guides/on-chain-metadata)
