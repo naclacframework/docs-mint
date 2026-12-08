@@ -23,18 +23,18 @@ The following constraints are parsed in `derive/src/accounts/field/parser/attrs.
 
 | Constraint | Description |
 | --- | --- |
-| `init` | Creates the account through a System Program CPI if it does not already exist. Requires `payer` and `space`, and (for PDAs) `seeds` and optionally `bump`. |
+| `init` | Creates the account through a System Program CPI if it does not already exist. Requires `payer`, and (for PDAs) `seeds` and optionally `bump`. Space is calculated automatically. |
 | `init_if_needed` | Same as `init`, but silently leaves the account untouched if it already exists. Use a sentinel check in the handler to detect whether initialization ran. |
 | `init_unchecked` | Like `init`, but omits the existence check. Use only when you have already verified the account state. |
 | `payer = <field>` | Names the `Signer` that pays rent for an `init` or `init_if_needed` account. |
-| `space = <expr>` | Sets the allocation size in bytes for `init`. You may omit it when the framework can compute the size automatically. |
+| `space = <expr>` | Optional. Overrides the allocation size in bytes for `init`. You normally omit it: Naclac calculates space automatically on every layout (`bytemuck`, `wincode`, and `borsh`). `Vec` and `String` fields need `#[max_len(...)]`; see [Account space](/reference/account-space). |
 
 ### PDA constraints
 
 | Constraint | Description |
 | --- | --- |
-| `seeds = [..]` | Declares the PDA seeds as a literal array or as a typed call like `Counter::seeds()`. |
-| `seeds = Type::seeds(..)` | Uses the seeds defined by `#[seeds]` on an `#[account]` struct or by `#[derive(Seeds)]`. |
+| `seeds = Type::seeds(..)` | Recommended. Uses the typed seeds defined by `#[seeds]` on an `#[account]` struct or by `#[derive(Seeds)]`, for example `EscrowState::seeds(maker.address(), id)`. |
+| `seeds = [..]` | Anchor-style list of seed expressions, for example `[SEED_VAULT, authority.address().as_ref()]`. Supported, but typed seeds are the best practice. |
 | `bump` | Discovers the canonical bump at runtime and stores it in `ctx.bumps.<field>`. |
 | `bump = <expr>` | Uses an explicit bump value passed as an instruction argument or read from another field. |
 | `seeds::program = <expr>` | Derives the PDA against a different program ID (for example, the System Program), not the current program. |
@@ -54,6 +54,31 @@ The following constraints are parsed in `derive/src/accounts/field/parser/attrs.
 | --- | --- |
 | `<field> = <expr>` | Relational constraint: checks that the named field of the account data (for example, `admin`) equals the value of another field or expression. |
 | `<field> = <expr> @ Error` | Same as above, but returns a custom error instead of the default `NaclacError::Unauthorized`. |
+
+Any key that is not a reserved constraint name is treated as a relation constraint. Naclac has no `has_one`; name the field instead, for example `#[account(maker = maker)]`.
+
+### Business logic belongs in the handler
+
+The accounts struct is for loading and validating accounts: who signs, who owns what, which PDA, and which account points to which. Constraints and relations already cover those checks. Business rules, such as whether the protocol is paused or whether an amount is in range, belong in the instruction handler as `require!` checks.
+
+This is why Naclac has no Anchor-style `constraint = <expr>`. A check like this one is business logic, even though it reads account data:
+
+```rust
+// Anchor
+#[account(constraint = !protocol.paused @ CustomError::Paused)]
+pub protocol: Account<'info, Protocol>,
+```
+
+In Naclac, keep the account plain and check the rule in the handler:
+
+```rust
+pub fn handler(ctx: Context<Deposit>, amount: u64) -> Result {
+    require!(!ctx.accounts.protocol.paused, CustomError::Paused);
+    // ...
+}
+```
+
+Keeping every business rule in the handler means readers find all of the program's rules in one place, and the accounts struct stays focused on account validation.
 
 ### Lifecycle
 
@@ -86,23 +111,38 @@ The following constraints are parsed in `derive/src/accounts/field/parser/attrs.
 
 ## Examples
 
-### Create a PDA with explicit space
+### Create a PDA with typed seeds
 
-```rust tests/accounts-constraints/variants/zc/src/instructions/init_vault.rs
+Space is calculated automatically, so `init` needs only `payer`, `seeds`, and `bump`.
+
+```rust examples/escrow/programs/escrow/src/state/escrow_state.rs
+#[account]
+#[seeds(SEED_ESCROW, maker, id: u64)]
+pub struct EscrowState {
+    pub maker: Address,
+    pub mint_a: Address,
+    pub mint_b: Address,
+    pub amount_a: u64,
+    pub amount_b: u64,
+    pub bump: u8,
+}
+```
+
+```rust examples/escrow/programs/escrow/src/instructions/make.rs
 #[derive(Accounts)]
-pub struct InitVault {
+#[instruction(id: u64)]
+pub struct Make {
     #[account(mut)]
-    pub payer: Signer,
-
+    pub maker: Signer,
+    // ...
     #[account(
         init,
-        payer = payer,
-        space = 8 + core::mem::size_of::<Vault>(),
-        seeds = [SEED_VAULT],
+        payer = maker,
+        seeds = EscrowState::seeds(maker.address(), id),
         bump
     )]
-    pub vault: Account<Vault>,
-
+    pub escrow_state: Account<EscrowState>,
+    // ...
     pub system_program: Program<System>,
 }
 ```

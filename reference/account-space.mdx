@@ -254,7 +254,7 @@ impl LazyRent {
 }
 ```
 
-You can override `SPACE` when the automatic value is not what you need:
+Let the macro decide the space. It computes `SPACE` from the struct and stays correct whenever the struct changes, while a manual value can be wrong. `space = <expr>` is still available on every layout if you want to override it, for example to reserve extra bytes, but this is rarely needed:
 
 ```rust
 #[account(init, payer = payer, space = 8 + 32 + 100)]
@@ -276,11 +276,9 @@ Growing an account debits the payer via a System Program CPI. Shrinking refunds 
 
 ## Summary
 
-Use this checklist when deciding how much space to allocate:
+Naclac calculates space automatically on every layout, so in most programs you never write `space =`. Keep these rules in mind:
 
-1. Start with the discriminator (default 8 bytes, or your override).
-2. Add the size of every fixed field from the tables above.
-3. For borsh/wincode dynamic fields, add `4 + max_len * element_size` and attach `#[max_len(N)]`.
+1. For `wincode`/`borsh`, attach `#[max_len(N)]` to every `Vec` and `String` field (`#[max_len(N, M)]` for nested types such as `Vec<String>`). A missing `#[max_len]` is a compile error.
 4. For zero-copy, use `FixedVec`, `FixedString`, `Opt`, and `ZcEnum` instead of `Vec`, `String`, `Option`, and plain enum fields.
-5. Let `#[account]` compute `SPACE` automatically, or override with `space = ...` when you need a non-default size.
+5. Use `space = ...` only when you need a non-default size.
 6. Ensure the payer has enough lamports for `LazyRent::minimum_balance(space)`.

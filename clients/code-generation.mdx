@@ -1,6 +1,6 @@
 ---
 title: "Code generation"
-description: "Generate IDL JSON, Rust client crates, and TypeScript SDKs from Naclac programs using the naclac generate command."
+description: "Generate IDL JSON, Rust client crates, and TypeScript SDKs from Naclac programs with naclac build."
 sidebarTitle: "Code generation"
 ---
 
@@ -8,7 +8,7 @@ The Naclac CLI can generate an IDL and typed client SDKs from your on-chain prog
 
 ## What gets generated
 
-Running `naclac generate` (or `naclac build`, which calls it automatically) produces three kinds of output for each program:
+Running `naclac build` compiles each program and then produces three kinds of output for it (the optional `naclac generate` command produces the same output without recompiling):
 
 1. **IDL JSON** at `artifacts/idl/<program>.json`
 2. **TypeScript client** at `artifacts/clients/typescript/src/generated/<program>/`
@@ -77,7 +77,7 @@ The crate declares features that mirror the program's own feature set:
 
 ## Generate commands
 
-Use `naclac generate` to regenerate artifacts without recompiling the on-chain binary. If you want the full build and generation pipeline, run `naclac build` instead.
+`naclac build` is all you need in normal use. `naclac generate` is an optional, lower-level command that regenerates artifacts without recompiling the on-chain binary.
 
 ### Regenerate everything
 

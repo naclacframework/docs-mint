@@ -54,6 +54,10 @@ A `#[derive(Seeds)]` type may be used for any account field because it implement
 
 In a `#[derive(Accounts)]` struct, refer to an account's seeds with a typed call rather than a raw array. The macro checks at compile time that the seeds belong to the account type held by the field.
 
+<Note>
+  Typed seeds are the recommended practice. Anchor-style list seeds such as `seeds = [SEED_CHILD, registry.address().as_ref()]` are also supported (some examples on this page use them for cases without a `#[seeds]` type), but they lose the compile-time `SeedsFor` check.
+</Note>
+
 ```rust tests/pda-seeds/variants/src/instructions/init_typed_entry.rs
 #[derive(Accounts)]
 pub struct InitTypedEntry {
@@ -242,7 +246,7 @@ pub target: UncheckedAccount,
 ## Summary
 
 - Declare seeds once with `#[seeds]` on `#[account]` structs or `#[derive(Seeds)]`.
-- Use `Type::seeds(..)` in account constraints for type-safe, compile-checked seed passing.
+- Use `Type::seeds(..)` in account constraints for type-safe, compile-checked seed passing. List seeds (`seeds = [..]`) work but are not the best practice.
 - Use bare `bump` for canonical discovery and storage; use `bump = <expr>` only for explicit verification on existing accounts.
 - Sign CPIs with `with_signer_seeds` (stored bump) or `SignerSeeds::new(..).signer()` (external bump).
 - Let TypeScript and Rust client generators resolve PDAs automatically when seeds are fully known from the IDL.

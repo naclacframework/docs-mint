@@ -1,0 +1,131 @@
+---
+title: "Prelude"
+description: "Everything use naclac_lang::prelude::* brings into scope, by runtime, layout, and feature."
+---
+
+Every Naclac program starts with a single import:
+
+```rust
+use naclac_lang::prelude::*;
+```
+
+This one line brings in everything a program needs: the macros (`#[program]`, `#[account]`, `#[derive(Accounts)]`, `require!`, `emit!`), the account wrappers, CPI and PDA helpers, and the core Solana types. Most programs never need to import Solana SDK or Pinocchio crates directly; the prelude picks the right items for the runtime, layout, and features you enable.
+
+The prelude re-exports `naclac_core::prelude::*`. With the `token` feature of `naclac-lang` it also re-exports `naclac_token::prelude::*`, and with the `metadata` feature it re-exports `naclac_metadata::prelude::*`.
+
+What the prelude contains depends on the runtime and layout features you enable. About 80% of it is identical everywhere. When you migrate from the Solana runtime to Pinocchio, replace direct Solana SDK imports with the equivalents listed here. See [Runtimes and layouts](/concepts/runtimes-and-layouts).
+
+## Available on every runtime and layout
+
+### Context and accounts
+
+| Export | Notes |
+| --- | --- |
+| `Context`, `Bumps`, `LoadableAccounts`, `ValidationResult` | Instruction context and account loading |
+| `EventCpiAccounts`, `EventCpiAuthority`, `EventCpiTag`, `EventCpiPayload` | Support for `emit_cpi!` |
+| `Account`, `InterfaceAccount` | Available when a layout feature is enabled |
+| `Signer`, `Program`, `Interface`, `UncheckedAccount`, `NaclacAccount` | Account wrappers |
+| `System`, `Token`, `Token2022`, `TokenInterface`, `AssociatedToken` | Program markers for `Program<..>` and `Interface<..>` |
+| `Discriminator`, `Owner`, `Id`, `Ids`, `ValidateInterfaceLayout`, `SerializedBounds` | Account traits |
+| `MaxLen1`, `MaxLen2`, `MaxLen3` | Support for `#[max_len]` |
+| `AsRefByteSlice`, `ToAddress`, `ToUncheckedAccount`, `CpiHandle`, `CpiHandleMut`, `ToCpiHandle`, `ToCpiHandleMut` | Conversion helpers |
+| `next_unchecked_account` | Reads the next remaining account |
+
+### Constraints
+
+`AccountConstraint`, `AccountConstraintCreate`, `AccountConstraintInit`, `ConstraintCreation`, `ConstraintPhase`, `ConstraintRule`, `ConstraintRules`, `ConstraintValue`.
+
+### Macros
+
+| Export | Notes |
+| --- | --- |
+| All `naclac_derive` macros | `#[program]`, `#[account]`, `#[derive(Accounts)]`, `#[event]`, `#[error_code]`, and the rest |
+| `msg!` | Pinocchio logger with a 128-byte buffer. A no-op on the Solana runtime unless `debug-mode` is enabled |
+| `require!` | Returns an error when a condition is false |
+| `emit!`, `emit_cpi!` | Emit events through logs or a self-CPI |
+| `declare_id!`, `address!` | Program ID and address literals |
+| `vec!`, `format` | From `alloc` |
+
+### CPI and the System Program
+
+| Export | Notes |
+| --- | --- |
+| `cpi` module, `AccountMeta`, `CpiSigner`, `SignerSeeds`, `ToAccountMetas` | Building and signing CPIs |
+| `CreateAccountAccounts`, `SystemTransferAccounts`, `system_program` | System Program CPIs |
+| `resize_with_rent`, `LazyRent` | Account reallocation |
+| `MAX_CPI_ACCOUNTS` (32), `cpi_account_count_fits` | CPI account limits |
+
+### PDAs
+
+| Export | Notes |
+| --- | --- |
+| `find_program_address` | About 550 CU per bump attempt, compared with about 1530 CU for the native syscall |
+| `derive_program_address`, `find_program_address_const`, `verify_canonical_address`, `find_bump_for_address` | Derivation and verification |
+| `ConstSeed`, `SeedsFor`, `SeedPart` | Typed seeds support |
+| `MAX_PDA_SEEDS` (16), `MAX_PDA_SEED_LEN` (32) | Seed limits |
+
+### Types, sysvars, and constants
+
+- `Address`, `Result` (also `NaclacResult`), `NaclacError`, `ProgramError`, `ProgramResult`
+- `Clock`, `Rent`, `Sysvar`, `unix_timestamp()`
+- `SYSTEM_PROGRAM_ID`, `TOKEN_PROGRAM_ID`, `TOKEN_2022_PROGRAM_ID`, `ASSOCIATED_TOKEN_PROGRAM_ID`, `RENT_SYSVAR_ID`
+- `sol_log_data`, `sol_log_compute_units`, `base58`
+- `NaclacReturnData`, `NaclacPod`, `impl_naclac_pod!`
+- `Box`, `String`, `ToString`, `Vec` from `alloc`, and `core::fmt`
+- `account_header_check`, `mut_mask_set_bit`, `AccountBitvec`, `DuplicateSlots`
+
+## Layout-specific exports
+
+<Tabs>
+  <Tab title="bytemuck">
+    - `FixedString`, `FixedVec`, `FixedVecIter`: fixed-capacity types for accounts and events
+    - `ZcString`, `ZcVec`, `ZcVecIter`: zero-copy views for instruction arguments
+    - `Bool`, `BoolField`, `Opt`, `Unaligned`, `ZcEnum`, `ZcEnumKind`, `ZcField`, `ZcStorage`, `ZcCodec`
+    - `NaclacZeroCopy`, `PodValidate`, `PodError`
+    - `decode_pod`, `decode_validated`, `encode_pod`
+    - `bytemuck`, `Pod`, `Zeroable`
+  </Tab>
+  <Tab title="wincode">
+    - `wincode`, `wincode_config`
+    - `SchemaRead`, `SchemaWrite`
+  </Tab>
+  <Tab title="borsh">
+    - `borsh`, `io`
+    - `BorshSerialize`, `BorshDeserialize`
+
+    Borsh is only available on the Solana runtime.
+  </Tab>
+</Tabs>
+
+## Runtime-specific exports
+
+<Tabs>
+  <Tab title="Pinocchio">
+    - `pinocchio`, `pinocchio_system`, `instruction`, `PinocchioAddress`
+    - `invoke_signed_pinocchio`, `invoke_signed_pinocchio_unchecked`
+    - `AccountCursor`, `parse_ix_context`, `account_count_error`, `RefMut`
+    - Address helpers: `from_address`, `as_address`, `to_bytes`, `new_from_array`
+  </Tab>
+  <Tab title="Solana">
+    - `invoke`, `invoke_signed`
+    - `solana_instruction`, `solana_msg`, `solana_address`, `solana_system_interface`
+    - `ToUncheckedAccounts`, `UncheckedAccountData`
+  </Tab>
+</Tabs>
+
+## Token feature
+
+With the `token` feature, the prelude adds:
+
+- The `token` module: `accounts`, `approve`, `burn`, `close_account`, `freeze`, `initialize_account`, `initialize_mint`, `layout`, `mint_to`, `revoke`, `set_authority`, `sync_native`, `thaw`, `token_cpi`, `transfer_checked`
+- `AssociatedTokenCpi`, `CreateAtaAccounts`
+- Token-2022 extension CPI functions and types: transfer fee, memo, pointers, pausable, permanent delegate, permissioned burn, scaled UI amount, transfer hook, and interest-bearing
+- Token metadata and token group functions
+- `transfer_checked_with_hook` (Solana runtime only)
+- The underlying crates: `pinocchio_token`, `pinocchio_token_2022`, and `pinocchio_associated_token_account` on Pinocchio; `spl_token`, `spl_token_2022`, and `spl_associated_token_account` on Solana; `spl_token_group_interface` and `spl_token_metadata_interface` on both
+
+See [Tokens](/guides/tokens).
+
+## Metadata feature
+
+With the `metadata` feature, the prelude adds the Metaplex Core modules `asset`, `collection`, `plugin_registry`, `plugin`, `plugin_authority`, and `plugins`, plus `Record`, `RecordIter`, and `RecordList`.

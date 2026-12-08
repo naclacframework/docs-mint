@@ -24,13 +24,15 @@ The escrow has three instructions:
 
 ## Project setup
 
-Create a new Naclac workspace and a program crate:
+Create a new Naclac workspace. `naclac init` creates the workspace and its first program in one step, so you do not need `naclac add` (that command only adds another program to an existing workspace):
 
 ```bash
-naclac init escrow-tutorial
-cd escrow-tutorial
-naclac add escrow
+mkdir escrow-tutorial && cd escrow-tutorial
+naclac init escrow --runtime pinocchio --mode bytemuck --empty
+cd escrow
 ```
+
+This creates an `escrow/` workspace with the program at `programs/escrow/`. Because of `--empty`, the program has the usual source tree (`lib.rs`, `state/`, `instructions/`, `systems/`, `events.rs`, `errors.rs`, `constants.rs`), but every file is empty and the `#[program]` module has no instructions. You fill in each file in the steps below.
 
 <Note>
   Token types (`Mint`, `TokenAccount`, and ATA helpers) require the `token` feature on `naclac-lang`. Make sure your program `Cargo.toml` includes it:

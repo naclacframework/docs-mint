@@ -32,14 +32,16 @@ Two programs in one workspace:
 
 ## Project setup
 
-Create a new Naclac workspace and two program crates:
+Create a new Naclac workspace with the `amm` program, then add `token_creator` to it. `naclac init` creates the workspace and its first program; `naclac add` adds another program to an existing workspace:
 
 ```bash
-naclac init launchpad-tutorial --template rust
-cd launchpad-tutorial
-naclac new-program amm
-naclac new-program token_creator
+mkdir launchpad && cd launchpad
+naclac init amm --runtime pinocchio --mode bytemuck --empty
+cd amm
+naclac add token_creator --runtime pinocchio --mode bytemuck --empty
 ```
+
+The workspace directory takes the name you pass to `naclac init`.
 
 ### Workspace layout
 
@@ -128,7 +130,7 @@ amm-client = { path = "../../artifacts/clients/rust/amm", default-features = fal
 ```
 
 <Note>
-  `naclac build` calls `naclac generate` internally to produce the IDL and client SDKs for every program that depends on `naclac-lang`. Because `token_creator` depends on `amm-client`, the `amm` program must be built (and its client generated) before `token_creator` compiles. `naclac build` handles this ordering automatically by first compiling every program with `cargo build-sbf`, generating each IDL, then generating each client SDK, so `amm-client` is available by the time `token_creator` is compiled.
+  `naclac build` does everything in one command: for each program it runs `cargo build-sbf`, writes the IDL, and generates the Rust and TypeScript clients before moving on to the next program. Because `token_creator` depends on `amm-client`, the `amm` program must be built (and its client generated) before `token_creator` compiles, which is the order `naclac build` processes them in.
 </Note>
 
 ## Step 1: Define AMM constants
@@ -1364,7 +1366,7 @@ pub fn launch_token(ctx: Context<LaunchToken>, args: LaunchTokenArgs) -> Result 
 }
 ```
 
-The `amm_program.initialize` call is a CPI into the AMM through the generated `amm-client` crate. The `InitializeCpiAccounts` struct and `InitializeCpi` trait are produced by `naclac generate` from the AMM's IDL.
+The `amm_program.initialize` call is a CPI into the AMM through the generated `amm-client` crate. The `InitializeCpiAccounts` struct and `InitializeCpi` trait are generated from the AMM's IDL when you run `naclac build`.
 
 ## Step 13: Wire the token creator program module
 

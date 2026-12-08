@@ -65,7 +65,7 @@ naclac build [program] [options] [-- <extra_args>]
 
 ## generate
 
-Regenerate the IDL and/or client SDK(s) from source. Bare `naclac generate` does both (IDL, then Rust + TypeScript clients).
+Optional, lower-level command. You normally do not need it: `naclac build` already compiles the program, writes the IDL, and generates the Rust and TypeScript clients. Use `naclac generate` to regenerate the IDL and/or client SDK(s) without the full build. Bare `naclac generate` does both (IDL, then Rust + TypeScript clients).
 
 ```bash
 naclac generate [program] [options] [idl|client]

@@ -26,7 +26,7 @@ Pinocchio is selected when you declare `naclac-lang` as a dependency without dis
 
 ### Solana SDK
 
-The standard Solana runtime links against `solana-account-info`, `solana-program-error`, and the other Solana SDK crates. It supports a heap allocator and the full set of SDK abstractions, which is required when you use the `borsh` layout because Borsh deserialization currently needs a heap-allocating decoder.
+The standard Solana runtime links against `solana-account-info`, `solana-program-error`, and the other Solana SDK crates. Use it when your program calls Solana SDK crates directly, for example while migrating an existing Anchor program.
 
 To select the Solana runtime, disable default features on `naclac-lang` in your program `Cargo.toml` and add `solana` to your default features:
 
@@ -65,9 +65,11 @@ The `#[account]` macro derives `SchemaWrite` and `SchemaRead` for Wincode, and `
 
 ### Borsh
 
-The `borsh` layout derives `BorshSerialize` and `BorshDeserialize` for account and event structs. It is only available on the Solana runtime because Borsh decoding currently requires a heap-allocating implementation that Pinocchio does not provide.
+The `borsh` layout derives `BorshSerialize` and `BorshDeserialize` for account and event structs. It is only available on the Solana runtime. It is disabled on Pinocchio by design: Pinocchio is the runtime for optimized programs, and Borsh is expensive.
 
-When you select `borsh`, `#[account]` fields can use `Vec` and `String` without the fixed-size restrictions that apply to `bytemuck`. You must still add `#[max_len(N)]` to dynamic fields if the framework needs to compute `SPACE` automatically for an `init` constraint.
+Borsh exists for ecosystem compatibility and to make the first step of a migration from Anchor easy. It is not meant for new programs; see [Choosing a combination](#choosing-a-combination).
+
+Like `wincode`, `borsh` accounts can use `Vec` and `String`. Add `#[max_len(N)]` to every dynamic field so the framework can compute `SPACE` automatically; a missing `#[max_len]` is a compile error.
 
 Exactly one layout must be active. `naclac-core` emits a compile error when zero, two, or all three layout features are enabled at once:
 
@@ -83,9 +85,9 @@ naclac-core: the borsh feature is not available with the pinocchio runtime
 
 ## Feature configuration in program crates
 
-Your program crate must forward exactly one runtime feature and exactly one layout feature to `naclac-lang`. The examples in the framework's counter benchmark each demonstrate a valid combination.
+Your program crate must forward exactly one layout feature to `naclac-lang`; there is no default layout. Pinocchio is `naclac-lang`'s default runtime, so Pinocchio programs only add a layout, while Solana programs set `default-features = false` and forward `solana` as well. The examples in the framework's counter benchmark each demonstrate a valid combination.
 
-### Pinocchio + bytemuck (default)
+### Pinocchio + bytemuck
 
 ```toml examples/counter/programs/counter/Cargo.toml
 [features]
@@ -167,23 +169,41 @@ The counter benchmark in `examples/counter` measures the same `initialize`, `inc
 
 The results show two clear patterns. First, for a given layout, Pinocchio uses fewer compute units than the Solana runtime because it avoids SDK overhead. Second, for a given runtime, `bytemuck` is the cheapest layout, followed by `wincode`, and then `borsh`. The gap between `bytemuck` and `wincode` is smaller under Pinocchio (about 70 CUs on increment) than under the Solana runtime (about 110 CUs), but the zero-copy path still wins in every case.
 
+Per-instruction measurements for the escrow and launchpad examples are in the `cu.md` file of each example.
+
 ## Choosing a combination
 
-Use this checklist to decide which runtime and layout to start with.
+Naclac is built for optimization, and **Pinocchio + bytemuck is the combination it is designed around**: the lowest compute cost and the smallest binary. The other combinations exist so that every program can get there, or as close as it needs to, from wherever it starts. About 80% of the Naclac API is identical across every runtime and layout, so you can start with one combination and move to another later.
 
-<Steps>
-  <Step title="Pick a runtime">
-    Choose **Pinocchio** for new programs that do not depend on SDK-specific behavior. It is the default and the most compute-efficient. Choose **Solana** only when you need the standard SDK entrypoint or when you want to use Borsh serialization.
-  </Step>
-  <Step title="Pick a layout">
-    Choose **bytemuck** when every account struct has a fixed size and you want the lowest compute cost. Choose **wincode** when you need dynamic fields such as `Vec` or `String` and still want low overhead on either runtime. Choose **borsh** only when you need ecosystem compatibility with other Borsh-based tools and can accept the Solana runtime.
-  </Step>
-  <Step title="Add the features to Cargo.toml">
-    Forward exactly one runtime and one layout to `naclac-lang` through your program's own feature flags. Never enable two layouts or two runtimes at once.
-  </Step>
-</Steps>
+| Combination | Why it exists |
+| --- | --- |
+| Pinocchio + bytemuck | The goal. Zero-copy accounts on the leanest runtime. Use it for new programs and as the destination for migrated ones. |
+| Pinocchio + wincode | A valid long-term choice for developers who want to keep `Vec` and `String` data on the heap, while still getting the Pinocchio runtime. |
+| Solana + bytemuck | Zero-copy accounts for programs that still depend on Solana SDK crates. It can sometimes beat Pinocchio + wincode, especially on binary size. |
+| Solana + wincode | A migration step for programs that still depend on Solana SDK crates and use heap data. Cheaper and smaller than Solana + borsh. |
+| Solana + borsh | Ecosystem compatibility and the easiest first step of a migration from Anchor. Not a place to stay. |
 
-If you later change your mind, switch the layout by editing the `default` features in your program's `Cargo.toml` and rebuilding. No source code changes are needed; the `#[account]`, `#[instruction_args]`, and `#[event]` macros emit code for all three layouts behind `#[cfg(...)]` gates, and the compiler keeps only the one your features select.
+<Warning>
+  The `borsh` layout will be removed in a later version of Naclac. Use it only as a temporary migration step.
+</Warning>
+
+<Tip>
+  With a zero-copy layout, use `FixedVec` and `FixedString` in accounts and events. In instruction arguments, prefer `ZcVec` and `ZcString`, which are cheaper. See [Dynamic fields](/zero-copy/dynamic-fields).
+</Tip>
+
+### Migrating
+
+When migrating, the goal is to reach the Pinocchio runtime. Pick the layout based on what your program needs: `bytemuck` for fixed-size accounts and the best performance, or `wincode` if you want to keep heap data. Programs that call Solana SDK crates directly can start on the Solana runtime and move to Pinocchio once they compile and pass their tests. See [Migrating from Anchor](/migrating-from-anchor#recommended-migration-path) for the recommended path for each kind of program.
+
+### The prelude
+
+`use naclac_lang::prelude::*;` is the one import every Naclac program starts with. It brings in the macros, account wrappers, CPI helpers, and types your program needs, and it adapts to the runtime, layout, and features you enable. When you move from the Solana runtime to Pinocchio, you replace direct Solana SDK imports with what the prelude exports. See [Prelude](/reference/prelude) for the full list.
+
+### Add the features to Cargo.toml
+
+Forward exactly one layout (and, for Solana, the `solana` runtime) to `naclac-lang` through your program's own feature flags. Never enable two layouts or two runtimes at once.
+
+Switching layout means editing the `default` features in your program's `Cargo.toml` and rebuilding. The `#[account]`, `#[instruction_args]`, and `#[event]` macros emit code for all three layouts behind `#[cfg(...)]` gates. You may still need to adjust layout-specific types, for example replacing `Vec`/`String` with `FixedVec`/`FixedString` when moving to bytemuck.
 
 ---
 

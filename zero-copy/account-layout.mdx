@@ -51,7 +51,7 @@ After that, the handler interacts with fields directly.
 
 ## Opting in
 
-Zero-copy is the default layout when you create a program with `naclac init`. To select it explicitly, pass `--mode bytemuck`:
+There is no default layout. `naclac init` prompts for one, or you can select zero-copy with `--mode bytemuck`:
 
 ```bash
 naclac init my-program --runtime pinocchio --mode bytemuck

@@ -7,7 +7,7 @@ This guide walks you through creating a new Naclac workspace, building the defau
 
 <Steps>
   <Step title="Initialize a workspace">
-    Run `naclac init` with the name of your project. By default it scaffolds a counter example with the Pinocchio runtime and bytemuck layout.
+    Run `naclac init` with the name of your project. It creates a workspace directory with that name and a first program scaffolded from the counter example (or an empty program with `--empty`). Unless you pass flags, it prompts for the runtime and layout.
 
     ```bash
     naclac init my_project
@@ -44,7 +44,7 @@ This guide walks you through creating a new Naclac workspace, building the defau
     - `artifacts/deploy/<name>-keypair.json` (program keypair)
   </Step>
   <Step title="Build the program">
-    From inside the workspace directory, build the SBF binary and generate the IDL:
+    From inside the workspace directory, run `naclac build`. It compiles the SBF binary, writes the IDL, and generates the Rust and TypeScript clients:
 
     ```bash
     cd my_project

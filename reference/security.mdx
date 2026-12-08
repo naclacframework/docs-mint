@@ -66,15 +66,14 @@ Using a non-canonical bump for a PDA makes it possible for an attacker to derive
 
 **Naclac defense:** A bare `bump` on a PDA field triggers `verify_canonical_address`, which hashes every bump from `255` downward until the address matches the one on the transaction (`derive/src/accounts/field/checks/pda.rs`). For constant seeds the canonical bump is precomputed at compile time via `find_program_address_const`.
 
-```rust tests/accounts-constraints/variants/heap/src/instructions/init_vault.rs
+```rust examples/escrow/programs/escrow/src/instructions/make.rs
 #[account(
     init,
-    payer = payer,
-    space = 8 + core::mem::size_of::<Vault>(),
-    seeds = [SEED_VAULT],
+    payer = maker,
+    seeds = EscrowState::seeds(maker.address(), id),
     bump
 )]
-pub vault: Account<Vault>,
+pub escrow_state: Account<EscrowState>,
 ```
 
 `init` requires a bare `bump` on runtime seeds. `bump = <expr>` is rejected at compile time for `init` fields with seeds. For existing accounts, a bare `bump` searches for the canonical one; `bump = <expr>` verifies only the single derivation but does not prove canonicality (`tests/dup-mut/variants/heap/tests/dup_mut_test.rs` exercises this).

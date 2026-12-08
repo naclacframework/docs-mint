@@ -1,10 +1,10 @@
 ---
 title: "TypeScript clients"
-description: "Use @naclac/client to interact with Naclac programs via generated SDKs, raw IDL Program objects, or re-exported Solana primitives."
+description: "Use @naclac-fw/client to interact with Naclac programs via generated SDKs, raw IDL Program objects, or re-exported Solana primitives."
 sidebarTitle: "TypeScript"
 ---
 
-The `@naclac/client` npm package is the official TypeScript SDK for the Naclac framework. It supports three usage patterns: a fully typed generated client for your own programs, a dynamic `Program` wrapper for any standard IDL, and direct use of re-exported Solana primitives when you do not have an IDL at all.
+The `@naclac-fw/client` npm package is the official TypeScript SDK for the Naclac framework. It supports three usage patterns: a fully typed generated client for your own programs, a dynamic `Program` wrapper for any standard IDL, and direct use of re-exported Solana primitives when you do not have an IDL at all.
 
 ## Installation
 
@@ -20,8 +20,8 @@ pnpm add @naclac-fw/client
 
 The package exposes two entry points:
 
-- `@naclac-fw/client/kit` for the modern `@solana/kit` (v2) stack
-- `@naclac-fw/client/legacy` for the classic `@solana/web3.js` (v3) stack
+- `@naclac-fw/client/kit` for the modern `@solana/kit` stack
+- `@naclac-fw/client/legacy` for the classic `@solana/web3.js` stack
 
 ## Option A: generated client (recommended)
 
@@ -77,7 +77,7 @@ await client
 
 ## Option B: raw IDL Program
 
-If you have a standard JSON IDL but no generated client, use `Program` dynamically. This also lets developers using other frameworks benefit from `@naclac/client` by dropping in their IDL.
+If you have a standard JSON IDL but no generated client, use `Program` dynamically. This also lets developers using other frameworks benefit from `@naclac-fw/client` by dropping in their IDL.
 
 ```typescript
 import * as naclac from "@naclac-fw/client/kit";
@@ -98,10 +98,9 @@ const sig = await program.methods
 // Fetch accounts dynamically
 const data = await program.account.MyAccount.fetch(pdaAddress);
 
-// Listen to events dynamically
-const listenerId = program.addEventListener("MyEvent", (event) => {
-  console.log("Event detected:", event);
-});
+// Parse events from a transaction you sent (recommended)
+const txResult = await program.methods.increment().accounts({ ... }).rpc();
+const events = await program.parseEventsFromTransaction("MyEvent", txResult);
 ```
 
 ### Program API
@@ -109,13 +108,19 @@ const listenerId = program.addEventListener("MyEvent", (event) => {
 - `program.methods.<instructionName>`: build a transaction for the named instruction
 - `program.account.<accountName>.fetch(address)`: fetch and deserialize a single account
 - `program.pda(accountName, seeds)`: resolve a PDA using the IDL schema
-- `program.addEventListener(eventName, callback)`: subscribe to on-chain events
+- `program.parseEventsFromTransaction(eventName, { logs, innerInstructions })`: decode events from a sent transaction, including `emit_cpi!` events (recommended)
+- `program.parseEvents(eventName, logs)`: decode events from log lines only
+- `program.addEventListener(eventName, callback)`: subscribe to events across transactions
 - `program.waitForEvent(eventName, options)`: return a promise that resolves on the next occurrence
 - `program.constants`: access IDL-defined constants
 
+<Tip>
+  Parsing the transaction you sent is race-free. Reserve `addEventListener` and `waitForEvent` (and the generated `on<Event>`/`waitFor<Event>` methods) for monitoring events across many transactions.
+</Tip>
+
 ## Option C: without an IDL
 
-Even without an IDL or generated client, `@naclac/client` re-exports powerful primitives from `gill` and `@solana/kit` so you can use it as a base layer for general Solana interactions.
+Even without an IDL or generated client, `@naclac-fw/client` re-exports Solana primitives (such as `address` and token helpers) so you can use it as a base layer for general Solana interactions.
 
 ```typescript
 import * as naclac from "@naclac-fw/client/kit";
@@ -144,7 +149,7 @@ Generated Kit clients export `fetchXxx`, `fetchMaybeXxx`, `fetchAllXxx`, and `fe
 
 ## Token helpers
 
-`@naclac/client` includes helpers for SPL Token and Token-2022:
+`@naclac-fw/client` includes helpers for SPL Token and Token-2022:
 
 - `createMint(provider, mintSigner, tokenProgram, mintAuthority, decimals)`
 - `createAta(provider, mint, owner, tokenProgram)`

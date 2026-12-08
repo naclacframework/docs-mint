@@ -103,10 +103,12 @@
           {
             "group": "Language reference",
             "pages": [
+              "reference/prelude",
               "reference/type-mapping",
               "reference/account-space",
               "reference/security",
-              "reference/verifiable-builds"
+              "reference/verifiable-builds",
+              "reference/prelude"
             ]
           }
         ]

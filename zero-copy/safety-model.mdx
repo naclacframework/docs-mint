@@ -126,7 +126,7 @@ For Borsh/Wincode, two limits apply:
 
 When a field is too large, wrap it in `Box<Account<T>>`. Boxing stores only a pointer on the stack, moving the account data to the heap.
 
-```rust tests/stack-safety/variants/src/instructions/init_big.rs
+```rust
 #[derive(Accounts)]
 pub struct InitBig {
     #[account(mut)]
@@ -135,7 +135,6 @@ pub struct InitBig {
     #[account(
         init,
         payer = payer,
-        space = 8 + core::mem::size_of::<BigData>(),
         seeds = [SEED_BIG],
         bump
     )]

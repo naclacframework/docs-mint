@@ -148,7 +148,7 @@ let provider = NaclacProvider::with_backend(backend, payer, RpcCluster::Custom);
 
 ## Using the generated Rust client
 
-When you run `naclac generate` (or `naclac build`), a Rust client crate is written to `artifacts/clients/rust/<program>/`. Add it as a path dependency in your program's tests:
+When you run `naclac build`, a Rust client crate is written to `artifacts/clients/rust/<program>/`. Add it as a path dependency in your program's tests:
 
 ```toml
 [dev-dependencies]

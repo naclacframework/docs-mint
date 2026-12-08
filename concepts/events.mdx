@@ -79,27 +79,38 @@ pub fn event_cpi_emit(ctx: Context<EventCpiEmit>) -> Result {
 
 ## Client event consumption
 
-The TypeScript client SDK supports two patterns for receiving events.
+The generated TypeScript client exposes these methods for every event in the IDL:
 
-### addEventListener
+| Method | Use |
+| --- | --- |
+| `parse<Event>EventsFromTransaction({ logs, innerInstructions })` | Recommended. Decodes the event from a transaction you already sent, including events emitted with `emit_cpi!` |
+| `parse<Event>Events(logs)` | Decodes events from log lines only; does not see `emit_cpi!` events |
+| `on<Event>(callback)` | Subscribes to the event across transactions; returns a listener ID |
+| `waitFor<Event>({ timeoutMs })` | Resolves with the next occurrence, or `null` on timeout |
 
-Register a callback that fires each time the event appears in a transaction log.
+### Parse events from a transaction (recommended)
 
-```typescript
-const listenerId = program.addEventListener("CounterIncremented", (event) => {
-  console.log("New count:", event.newCount);
-});
+Pass the result of `.rpc()` to `parse<Event>EventsFromTransaction`. Parsing the transaction you sent is race-free, unlike waiting for or listening to the next event.
+
+```typescript examples/counter/tests/git.test.ts
+const txResult = await client
+  .increment({})
+  .accounts({ authority: payer.address, counterAccount: counterPda })
+  .rpc()
+  .catch(naclac.logError);
+
+const capturedEvents = await client.parseCounterIncrementedEventsFromTransaction(txResult!);
+console.log(`New Count: ${capturedEvents[0].newCount}`);
 ```
 
-### waitForEvent
+### Listeners
 
-Wait for a specific event within a timeout. Auto-generated clients also expose a dedicated method per event type.
+Reserve listeners for monitoring events across many transactions, for example in an indexer or a UI. Use the generated `on<Event>` and `waitFor<Event>` methods, or `program.addEventListener` and `program.waitForEvent` on a dynamic `Program`.
 
 ```typescript
-const eventPromise = client.waitForCounterIncremented({ timeoutMs: 10000 });
-await client.increment({}).accounts({ ... }).rpc();
-const event = await eventPromise;
-console.log("Event captured:", event);
+const listenerId = client.onCounterIncremented((event, slot, signature) => {
+  console.log("New count:", event.newCount);
+});
 ```
 
 The Rust client provides the same capability through `parse_events_zero_copy`, `parse_events_borsh`, or `parse_events_wincode` on transaction metadata, depending on the program's layout feature.

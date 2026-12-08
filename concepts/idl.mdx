@@ -34,13 +34,13 @@ Add the `idl-build` feature to your program's `Cargo.toml`.
 idl-build = ["naclac-lang/idl-build"]
 ```
 
-Then run the CLI command.
+Then run `naclac build`. It compiles the program, writes the IDL, and generates the Rust and TypeScript clients.
 
 ```bash
-naclac generate idl
+naclac build
 ```
 
-This regenerates only the IDL JSON. To regenerate clients too, use `naclac generate client` or `naclac generate` without arguments.
+To regenerate only the IDL without a full build, use the optional `naclac generate idl` command.
 
 Naclac compiles your program as an `rlib` with `idl-build` enabled, links a small runner that calls `__naclac_print_idl()`, and writes the output to `artifacts/idl/<program>.json`. The IDL reflects the exact types and layouts the compiled program uses, not a secondary parser.
 
@@ -87,15 +87,15 @@ The TypeScript generator emits a kit-flavored SDK with:
 
 - Typed instruction builders (`program.methods.initialize().rpc()`)
 - Account fetchers (`program.account.Counter.fetch(address)`)
-- Event listeners (`program.addEventListener(...)`) and wait helpers (`client.waitForEventName({ timeoutMs: 10000 })`)
+- Event parsers (`client.parse<Event>EventsFromTransaction(txResult)`, recommended) plus listeners (`client.on<Event>(...)`) and wait helpers (`client.waitFor<Event>({ timeoutMs: 10000 })`)
 - PDA resolution helpers
 
 ### Dynamic IDL usage
 
-You can also use `@naclac/client` with a raw IDL, even for programs built in other frameworks.
+You can also use `@naclac-fw/client` with a raw IDL, even for programs built in other frameworks.
 
 ```typescript
-import * as naclac from "@naclac/client";
+import * as naclac from "@naclac-fw/client/kit";
 import { IDL } from "../artifacts/idl/my_program";
 
 const program = new naclac.Program(IDL, provider);
