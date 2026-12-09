@@ -32,7 +32,7 @@ This guide maps Anchor concepts to their Naclac equivalents, shows a side-by-sid
 | `constraint = expr` | Not supported | Move business rules to the handler as `require!` checks. Use a relation constraint (`maker = maker @ MyError::X`) only for account relationships |
 | `space = 8 + ...` | Omit it | Space is calculated automatically on every layout. `space = <expr>` is optional |
 | `#[account]` on struct | `#[account]` or `#[account(discriminator = N)]` | Discriminator defaults to name-derived; explicit override is optional |
-| `#[error_code]` | `#[error_code]` | Same macro; offset defaults to 6000 |
+| `#[error_code]` | `#[error_code]` | Same macro; offset defaults to 6000. `#[msg("...")]` is not supported; use `///` doc comments |
 | `require!`, `require_eq!`, `require_keys_eq!` | `require!` | `require!` is supported; `require_eq!` and `require_keys_eq!` are not present. Use `require!(a == b, MyError)` or field equality constraints instead |
 | `emit!(event)` | `emit!(event)` | Identical syntax |
 | `emit_cpi!(event)` | `emit_cpi!(event)` | Identical syntax; requires `#[event_cpi]` on the accounts struct |
@@ -298,7 +298,7 @@ pub enum MyError {
 }
 ```
 
-The `#[error_code]` macro works like Anchor's. Write each error message as a `///` doc comment instead of `#[msg("...")]`. The IDL generator uses the doc comment as the error's message, so only the error code goes onchain and clients decode the message from the IDL. Keeping message strings out of the program reduces binary size and the compute cost of returning an error. The default error offset is 6000. Use `require!(condition, MyError::Variant)` to check conditions.
+The `#[error_code]` macro works like Anchor's, with one difference: `#[msg("...")]` is not supported and is a compile error. Write each error message as a `///` doc comment instead. The IDL generator uses the doc comment as the error's message, so only the error code goes onchain and clients decode the message from the IDL. This reduces binary size and the compute cost of returning an error. The default error offset is 6000. Use `require!(condition, MyError::Variant)` to check conditions.
 
 ### Events
 
@@ -398,7 +398,7 @@ The `borsh` layout (Solana runtime only) exists for ecosystem compatibility and 
     Convert `has_one = field` to `field = field` and move each `constraint = expr` into the handler as a `require!` check. Remove `space = ...` and add `#[max_len(...)]` to any `Vec` or `String` field. Add `#[seeds(...)]` to your `#[account]` structs if they are PDAs and use `Type::seeds(...)` in the accounts struct.
   </Step>
   <Step title="Migrate errors">
-    Write each `#[error_code]` variant's message as a `///` doc comment instead of `#[msg("...")]`.
+    Replace each `#[msg("...")]` on an `#[error_code]` variant with a `///` doc comment. `#[msg]` is not supported and fails to compile.
   </Step>
   <Step title="Migrate CPI calls">
     Remove `CpiContext` and all `to_account_info()` calls. Use method-style calls on the program field, for example `ctx.accounts.token_program.transfer_checked(...)?`, or the `_signed` variant inside a `with_<field>_signer` closure for PDA signers.
@@ -415,6 +415,7 @@ The following Anchor features have no direct equivalent in Naclac as of the curr
 - **`has_one`**: Use a field-name constraint instead.
 - **`require_eq!` / `require_keys_eq!`**: Use `require!(a == b, MyError)` or a direct equality constraint on the account field.
 - **`constraint = expr`**: Move the check into the handler as `require!`.
+- **`#[msg("...")]` on errors**: A compile error. Use a `///` doc comment on the variant.
 - **Anchor `workspace` Cargo concept**: Naclac projects use a single `Naclac.toml` at the workspace root; each program is its own crate.
 
 If a feature you rely on is not listed here, check the [concepts](/concepts) and [guides](/guides) sections. Many patterns are expressed differently in Naclac but achieve the same result with less compute overhead.

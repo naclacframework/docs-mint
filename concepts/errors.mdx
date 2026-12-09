@@ -20,7 +20,11 @@ pub enum CounterError {
 }
 ```
 
-Write error messages as doc comments rather than Anchor-style `#[msg("...")]`. With doc comments, only the error code goes onchain and clients decode the message from the IDL. Keeping message strings out of the compiled program makes the `.so` smaller and lowers the compute cost of returning an error.
+<Warning>
+  `#[msg("...")]` is not supported on `#[error_code]` variants and is a compile error. Write each message as a `///` doc comment instead.
+</Warning>
+
+The doc comment becomes the error's message in the IDL. Only the error code goes onchain, and clients decode the message from the IDL, which keeps the `.so` smaller and lowers the compute cost of returning an error.
 
 With no explicit discriminants, `#[error_code]` assigns sequential codes starting at `6000`. `CounterError::Unauthorized` becomes `6000` and `Underflow` becomes `6001`. The macro enforces at compile time that no user error exceeds `9999`, the boundary below the framework codespace.
 
