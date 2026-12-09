@@ -1,0 +1,6 @@
+{
+  "framework": null,
+  "buildCommand": "npx naclac-docs build . --out out",
+  "outputDirectory": "out",
+  "cleanUrls": true
+}

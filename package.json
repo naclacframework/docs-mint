@@ -1,0 +1,7 @@
+{
+  "name": "naclac-docs-site",
+  "private": true,
+  "devDependencies": {
+    "@naclac/docs": "github:naclacframework/naclac-docs#main"
+  }
+}
