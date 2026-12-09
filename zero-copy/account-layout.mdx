@@ -137,19 +137,18 @@ The counter benchmark shows that for a given runtime, `bytemuck` is the cheapest
 
 ## Zero-copy events
 
-Events also support zero-copy emission on the Solana backend. The event struct must be `Pod`, and the emitter logs its raw bytes via `sol_log_data` with no heap allocation.
+Events also support zero-copy emission, on both runtimes. The event struct must be `Pod`, and `emit!` logs its raw bytes with one `sol_log_data` call and no heap allocation. For a `bytemuck` event, `#[event]` generates an `emit` method of this shape (simplified):
 
-```rust core/src/event/zero_copy.rs
-pub fn emit<T: Pod>(event: &T, discriminator: &[u8]) {
-    let data = bytemuck::bytes_of(event);
-    let logged = super::try_with_concat(&[discriminator, data], |frame| {
-        crate::prelude::sol_log_data(&[frame]);
-    });
-    if logged.is_none() {
-        crate::prelude::sol_log_data(&[discriminator, data]);
-    }
+```rust
+pub fn emit(&self) {
+    let mut frame = EventFrame::<{ DISCRIMINATOR_LEN + size_of::<Self>() }>::new();
+    frame.push(DISCRIMINATOR);
+    frame.push(bytemuck::bytes_of(self));
+    sol_log_data(&[frame.finish()]);
 }
 ```
+
+The frame is sized to the event exactly, so `emit!` has no event-size limit of its own.
 
 ## Next steps
 

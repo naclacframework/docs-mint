@@ -107,8 +107,7 @@
               "reference/type-mapping",
               "reference/account-space",
               "reference/security",
-              "reference/verifiable-builds",
-              "reference/prelude"
+              "reference/verifiable-builds"
             ]
           }
         ]
