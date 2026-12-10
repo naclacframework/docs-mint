@@ -77,6 +77,10 @@ pub fn event_cpi_emit(ctx: Context<EventCpiEmit>) -> Result {
 | CU cost | Lower | Higher (CPI overhead) |
 | Use case | Simple off-chain indexing | On-chain composability, precise traceability |
 
+### Event size
+
+Naclac sets no size limit on an event for either macro, in any layout. A `bytemuck` event is built in a stack buffer sized to that event, `borsh` builds an exactly-sized heap buffer, and `wincode` uses the stack for a fixed-size event up to about 1 KiB and an exactly-sized heap buffer above that. The limits left are the runtime's: it truncates a transaction's logs once they pass its log-size limit, and a stack-built event has to fit in the program's 4 KiB stack frame.
+
 ## Client event consumption
 
 The generated TypeScript client exposes these methods for every event in the IDL:
@@ -133,6 +137,16 @@ let events: Vec<MyEvent> = tx_meta.parse_events_wincode().expect("...");
 ```
 
 Both log-based and CPI-based events are decoded by the same `parse_events_*` path. CPI events are reconstructed from inner instructions; log events are read from the program log output.
+
+### What counts as an event
+
+The Rust and TypeScript clients read events the same way:
+
+- **Only the program's own lines.** A `Program data:` log line is an event only when the event's program wrote it. The clients follow the runtime's `invoke` and `success` lines to see which program is running, so another program in the same transaction cannot pass a line off as your event, and cannot forge the `invoke` and `success` lines either.
+- **One data field.** An event is logged as a single field. A line that starts with the event's discriminator but has more fields is an error; a multi-field line of any other discriminator is not an event and is skipped.
+- **Exactly the event's bytes.** The payload must be used up by the event's fields. Missing bytes and bytes left over are both errors, in a log line and in a self-CPI. Left-over bytes usually mean the program was upgraded and the client was not regenerated. Account decoding is not affected: an account may be larger than its struct.
+- **Successful transactions only.** A failed transaction is an error in `get_transaction` on the built-in Rust backends, and the live listeners skip it.
+- **Listeners keep going.** When a line from your program carries the event's discriminator but does not decode, the TypeScript listener reports it with `console.error` and carries on with the next line.
 
 ## Testing events
 

@@ -114,6 +114,17 @@ The full enumeration lives in `core/src/error.rs`.
 
 Framework error codes include the account index so clients can identify which field in the accounts struct failed. The index is clamped to `255`, the maximum number of accounts per instruction.
 
+## Client-side transaction errors
+
+The Rust client reports a transaction that did not succeed in one of two ways:
+
+| Variant | When | What it carries |
+| --- | --- | --- |
+| `NaclacClientError::TransactionFailed` | An instruction failed | The `InstructionError`, the logs, and the error code translated to its name |
+| `NaclacClientError::TransactionRejected` | Any other transaction error, such as a blockhash that was not found or a fee payer that cannot pay | The `TransactionError` and the logs |
+
+An error that is not a transaction error at all, such as a network failure or an unhealthy node, is an `RpcError`.
+
 ## Testing error codes
 
 Use the generated client to assert exact error codes in tests.
