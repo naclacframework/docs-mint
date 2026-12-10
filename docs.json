@@ -7,7 +7,7 @@
     "light": "#ED679B",
     "dark": "#C73C6E"
   },
-  "favicon": "/logo/naclac-icon.svg",
+  "favicon": "/logo/naclac-icon.png",
   "navigation": {
     "tabs": [
       {
@@ -140,8 +140,8 @@
     }
   },
   "logo": {
-    "light": "/logo/light-white.png",
-    "dark": "/logo/dark-new.png",
+    "light": "/logo/naclac-light.png",
+    "dark": "/logo/naclac-dark.png",
     "href": "/"
   }
 }
