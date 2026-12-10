@@ -3,11 +3,11 @@
   "theme": "mint",
   "name": "Naclac",
   "colors": {
-    "primary": "#16A34A",
-    "light": "#07C983",
-    "dark": "#15803D"
+    "primary": "#DC4B82",
+    "light": "#ED679B",
+    "dark": "#C73C6E"
   },
-  "favicon": "/favicon.svg",
+  "favicon": "/logo/naclac-icon.svg",
   "navigation": {
     "tabs": [
       {
@@ -138,5 +138,10 @@
     "socials": {
       "github": "https://github.com/naclacframework/naclac-fw"
     }
+  },
+  "logo": {
+    "light": "/logo/light.svg",
+    "dark": "/logo/dark.svg",
+    "href": "/"
   }
 }

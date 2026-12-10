@@ -1,0 +1,19 @@
+/* Naclac brand accents: tint #FCE6EE, deep #8F2650 */
+::selection {
+  background-color: #FCE6EE;
+  color: #8F2650;
+}
+
+html:not(.dark) .prose a {
+  color: #C73C6E;
+  text-decoration-color: #ED679B;
+}
+
+html:not(.dark) .prose a:hover {
+  color: #8F2650;
+}
+
+html:not(.dark) .prose :not(pre) > code {
+  background-color: #FCE6EE;
+  color: #8F2650;
+}
