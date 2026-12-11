@@ -64,7 +64,9 @@ pub fn do_thing(ctx: Context<DoThing>, tag: u8, #[allow_heap] payload: Vec<u8>) 
 
 ### Tail slice argument
 
-If an argument is typed `&[u8]`, the framework does not deserialize it. Instead, it passes a reference to the remaining instruction data bytes after the discriminator. This is useful when you want to forward raw bytes or parse them yourself.
+If an argument is typed `&[u8]`, the framework does not deserialize it. Instead, it passes a reference to the instruction data that remains after the arguments before it. This is useful when you want to forward raw bytes or parse them yourself.
+
+A `&[u8]` argument must be the last argument, because it takes everything that follows. It has no length prefix on the wire in any layout. The Rust and TypeScript clients, and the generated CPI helpers, append the bytes as they are after the other arguments. A `&[u8]` anywhere but last is a compile error.
 
 ### Grouping arguments with `#[instruction_args]`
 

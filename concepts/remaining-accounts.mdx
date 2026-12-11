@@ -169,6 +169,17 @@ build_touch_pair_no_alias(&provider, PROGRAM_ID, accounts)
     .send_and_confirm();
 ```
 
+The TypeScript builders take `.remainingAccounts([...])`. A bare address is writable and not a signer. An object sets either flag, so an account that must stay read-only, such as one that is not delegated to a rollup, can be passed:
+
+```ts
+builder.remainingAccounts([
+  bet,
+  { address: stake, isWritable: false },
+]);
+```
+
+An entry with `isSigner: true` needs its signer in `.signers([...])`; otherwise the builder throws.
+
 CPI generated structs also include a `remaining_accounts` field so you can forward extra accounts through nested calls.
 
 ```rust examples/Treasury/artifacts/clients/rust/treasury/src/instructions/add_member.rs
