@@ -42,6 +42,7 @@
               "concepts/realloc",
               "concepts/pdas",
               "concepts/runtimes-and-layouts",
+              "concepts/switching-runtimes-and-layouts",
               "concepts/systems",
               "concepts/errors",
               "concepts/events",

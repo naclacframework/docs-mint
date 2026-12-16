@@ -169,7 +169,7 @@ The counter benchmark in `examples/counter` measures the same `initialize`, `inc
 
 The results show two clear patterns. First, for a given layout, Pinocchio uses fewer compute units than the Solana runtime because it avoids SDK overhead. Second, for a given runtime, `bytemuck` is the cheapest layout, followed by `wincode`, and then `borsh`. The gap between `bytemuck` and `wincode` is smaller under Pinocchio (about 70 CUs on increment) than under the Solana runtime (about 110 CUs), but the zero-copy path still wins in every case.
 
-Per-instruction measurements for the escrow and launchpad examples are in the `cu.md` file of each example.
+Per-instruction measurements for the escrow and launchpad examples are in the `cu.md` file of each example. For comparisons against other frameworks, see [Benchmarks](/benchmarks).
 
 ## Choosing a combination
 
@@ -203,7 +203,7 @@ When migrating, the goal is to reach the Pinocchio runtime. Pick the layout base
 
 Forward exactly one layout (and, for Solana, the `solana` runtime) to `naclac-lang` through your program's own feature flags. Never enable two layouts or two runtimes at once.
 
-Switching layout means editing the `default` features in your program's `Cargo.toml` and rebuilding. The `#[account]`, `#[instruction_args]`, and `#[event]` macros emit code for all three layouts behind `#[cfg(...)]` gates. You may still need to adjust layout-specific types, for example replacing `Vec`/`String` with `FixedVec`/`FixedString` when moving to bytemuck.
+Switching layout means editing the `default` features in your program's `Cargo.toml` and rebuilding. The `#[account]`, `#[instruction_args]`, and `#[event]` macros emit code for all three layouts behind `#[cfg(...)]` gates. You may still need to adjust layout-specific types, for example replacing `Vec`/`String` with `FixedVec`/`FixedString` when moving to bytemuck. See [Switching runtimes and layouts](/concepts/switching-runtimes-and-layouts) for every code change, side by side.
 
 ---
 

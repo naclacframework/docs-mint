@@ -1,0 +1,189 @@
+---
+title: "Switching runtimes and layouts"
+description: "What changes in your program code when you move between the Pinocchio and Solana runtimes, and between heap layouts (borsh, wincode) and the bytemuck zero-copy layout."
+sidebarTitle: "Switching runtimes and layouts"
+keywords:
+  - "migration"
+  - "pinocchio"
+  - "solana"
+  - "bytemuck"
+  - "wincode"
+  - "borsh"
+  - "FixedVec"
+  - "FixedString"
+  - "ZcEnum"
+  - "Opt"
+---
+
+Most Naclac code is the same in every runtime and layout. This page lists what does change, so you can move a program from one combination to another. For why each combination exists, see [Runtimes and layouts](/concepts/runtimes-and-layouts).
+
+<Tip>
+  To compare compute units and `.so` sizes across runtimes, layouts and other frameworks, see [Benchmarks](/benchmarks).
+</Tip>
+
+## Switching runtime
+
+Switching between Pinocchio and Solana changes only `Cargo.toml`. The program source stays the same.
+
+The escrow example shows this. `escrow` (Pinocchio) and `escrow_zc` (Solana) have identical `take.rs` handlers, and every counter variant starts with `#![no_std]` and the same `#[program]` module.
+
+<CodeGroup>
+```toml Pinocchio
+[features]
+default = ["bytemuck"]
+bytemuck = ["naclac-lang/bytemuck"]
+
+[dependencies]
+naclac-lang = { version = "0.1.0" }
+```
+
+```toml Solana
+[features]
+default = ["solana", "bytemuck"]
+solana = ["naclac-lang/solana"]
+bytemuck = ["naclac-lang/bytemuck"]
+
+[dependencies]
+naclac-lang = { version = "0.1.0", default-features = false }
+```
+</CodeGroup>
+
+Things to keep in mind:
+
+- Pinocchio is the default runtime. Selecting Solana needs `default-features = false`, and enabling both runtimes is a compile error.
+- `borsh` is not available on Pinocchio. Move a borsh program to `wincode` or `bytemuck` before moving it to Pinocchio.
+- If your program imports Solana SDK crates directly, replace those imports with what the [prelude](/reference/prelude) exports before moving to Pinocchio.
+
+## Switching between heap layouts
+
+`borsh` and `wincode` are both heap layouts. They accept the same types (`Vec`, `String`, `Option`, plain enums), so switching between them changes only the layout feature in `Cargo.toml`. The counter and escrow examples use the same source for both.
+
+## Switching between heap and zero-copy
+
+Moving between a heap layout (`borsh`, `wincode`) and `bytemuck` is where the code changes. Zero-copy accounts must have a fixed size and be `Pod`, so some types have zero-copy replacements.
+
+Programs that only use fixed-size fields, such as escrow's `EscrowState` (addresses, `u64`s and a `u8` bump), need no source changes.
+
+### Type replacements
+
+These come from the heap and zero-copy variants of the `types-lab` example.
+
+| Heap (borsh, wincode) | Zero-copy (bytemuck) | Where |
+| --- | --- | --- |
+| `bool` | `Bool` | Accounts, events, instruction args |
+| `MyEnum` | `ZcEnum<MyEnum>` | Accounts and events |
+| `Option<T>` | `Opt<T>` | Accounts and events |
+| `#[max_len(N)] Vec<T>` | `FixedVec<T, N>` | Accounts and events |
+| `#[max_len(N)] String` | `FixedString<N>` | Accounts and events |
+| `Vec<T>` | `ZcVec<T>` | Instruction arguments |
+| `String` | `ZcString` | Instruction arguments |
+
+Unchanged in both: integers, floats, `Address`, fixed arrays such as `[u8; 8]`, and `#[defined_type]` structs whose fields are all valid for the layout.
+
+<Note>
+  In `types-lab`, `#[instruction_args]` structs keep `Option<u64>` in the zero-copy variant, and the handler passes it to `Opt::set`.
+</Note>
+
+See [Type mapping](/reference/type-mapping) for how each type appears in the IDL and the generated clients.
+
+### Enums
+
+Zero-copy enums declare a `#[repr]`. Heap enums in `types-lab` derive `Copy` and `Default` instead.
+
+<CodeGroup>
+```rust Heap
+#[defined_type]
+#[derive(Copy, Default)]
+pub enum Color {
+    #[default]
+    Red,
+    Green,
+    Blue = 7,
+}
+```
+
+```rust Zero-copy
+#[defined_type]
+#[repr(u8)]
+#[derive(PartialEq, Eq)]
+pub enum Color {
+    Red,
+    Green,
+    Blue = 7,
+}
+```
+</CodeGroup>
+
+In accounts, the field becomes `ZcEnum<Color>`, and you write it with `.set()`:
+
+<CodeGroup>
+```rust Heap
+lab.color = Color::Green;
+```
+
+```rust Zero-copy
+lab.color.set(Color::Green);
+```
+</CodeGroup>
+
+### Account and handler code
+
+These are the changes from `types-lab` that affect handler code.
+
+| Task | Heap | Zero-copy |
+| --- | --- | --- |
+| Set an optional value | `lab.maybe_color = Some(color);` | `lab.maybe_color.set(Some(ZcEnum::<Color>::new(color)));` |
+| Clear an optional value | `lab.maybe_color = None;` | `lab.maybe_color.set(None);` |
+| Set a string | `require!(name.len() <= 16, ..);` then `lab.name = name;` | `lab.name.try_set(name.as_str())?;` |
+| Push to a vector | `scores.push(value);` | `scores.try_push(value)?;` |
+| Remove from a vector | `members.remove(index as usize);` | `members.remove(index as usize)` returns an `Option` |
+| Copy a vector into an event | `lab.scores.clone()` | `lab.scores` |
+| Build a vector for an event | `Vec::from([1u64, 2, 3])` | `FixedVec::<u64, 3>::new()`, then `try_extend_from_slice(&[1, 2, 3])?` |
+
+`FixedVec` and `FixedString` have a fixed capacity, so `try_push`, `try_set` and `try_extend_from_slice` return an error when the value does not fit. Heap code checks the length itself, for example `require!(scores.len() < 4, LabError::RosterFull);`.
+
+The heap variant of `types-lab` wraps its large `Lab` account in `Box<Account<Lab>>`. The zero-copy variant uses `Account<Lab>`.
+
+### Instruction arguments
+
+In zero-copy programs, read dynamic instruction arguments through views:
+
+<CodeGroup>
+```rust Heap
+pub fn set_scores(ctx: Context<Mutate>, values: Vec<u64>) -> Result {
+    require!(values.len() <= 4, LabError::RosterFull);
+    ctx.accounts.lab.scores = values;
+    Ok(())
+}
+```
+
+```rust Zero-copy
+pub fn set_scores(ctx: Context<Mutate>, values: ZcVec<u64>) -> Result {
+    let scores = &mut ctx.accounts.lab.scores;
+    scores.clear();
+    for value in values.iter() {
+        scores.try_push(value)?;
+    }
+    Ok(())
+}
+```
+</CodeGroup>
+
+`ZcVec` and `ZcString` cannot be stored in accounts. Copy their contents into a `FixedVec` or `FixedString`. See [Dynamic fields](/zero-copy/dynamic-fields).
+
+## Checklist
+
+<Steps>
+  <Step title="Change the features">
+    Update the runtime and layout features in your program's `Cargo.toml`.
+  </Step>
+  <Step title="Replace types">
+    Moving to or from zero-copy, swap the types in the [type replacements](#type-replacements) table in accounts, events, defined types and instruction arguments.
+  </Step>
+  <Step title="Update handlers">
+    Switch to `.set()`, `try_set` and `try_push`, as shown in [Account and handler code](#account-and-handler-code).
+  </Step>
+  <Step title="Build and test">
+    Run `naclac build` to regenerate the IDL and clients, then run your tests. If a zero-copy type still holds a heap type, the compiler tells you that `bool` fields must be `Bool` and that `Vec` and `String` need a heap layout or `FixedVec`/`FixedString`.
+  </Step>
+</Steps>
