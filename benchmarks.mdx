@@ -1,0 +1,254 @@
+---
+title: "Benchmarks"
+description: "Compute units and deployed .so sizes for Naclac programs compared with Anchor and Quasar, split by runtime."
+sidebarTitle: "Benchmarks"
+---
+
+These benchmarks compare the same programs written in Naclac and in other Solana frameworks. Each program is measured on two things:
+
+- **Compute units (CU)** for every instruction. Lower is better.
+- **Deployed `.so` size** of the stripped program binary. Lower is better.
+
+Results are split by runtime, because frameworks on the same runtime are the fair comparison:
+
+- **Solana runtime**: Naclac with the bytemuck, wincode and borsh layouts, compared with Anchor v1 (borsh).
+- **Pinocchio runtime**: Naclac with the bytemuck and wincode layouts, compared with Anchor v2 and Quasar.
+
+<Note>
+Benchmark runs are in progress. Cells marked **Pending** are filled in when each run finishes. More programs will be added after Counter, Escrow and Treasury.
+</Note>
+
+## Compare at a glance
+
+Pick a runtime, a program and a metric to compare frameworks side by side.
+
+<BenchChart />
+
+## Results by runtime
+
+<Tabs>
+  <Tab title="Solana runtime">
+    Naclac on the Solana runtime compared with Anchor v1. Anchor v1 uses borsh only.
+
+    ### Counter
+
+    | Instruction | Naclac bytemuck | Naclac wincode | Naclac borsh | Anchor v1 (borsh) |
+    | --- | --- | --- | --- | --- |
+    | `initialize` | Pending | Pending | Pending | Pending |
+    | `increment` | Pending | Pending | Pending | Pending |
+    | `decrement` | Pending | Pending | Pending | Pending |
+    | **`.so` size** | Pending | Pending | Pending | Pending |
+
+    ### Escrow
+
+    | Instruction | Naclac bytemuck | Naclac wincode | Naclac borsh | Anchor v1 (borsh) |
+    | --- | --- | --- | --- | --- |
+    | `make` | Pending | Pending | Pending | Pending |
+    | `take` | Pending | Pending | Pending | Pending |
+    | `cancel` | Pending | Pending | Pending | Pending |
+    | **`.so` size** | Pending | Pending | Pending | Pending |
+
+    ### Treasury
+
+    | Instruction | Naclac bytemuck | Naclac wincode | Naclac borsh | Anchor v1 (borsh) |
+    | --- | --- | --- | --- | --- |
+    | `create_treasury` | Pending | Pending | Pending | Pending |
+    | `add_member` | Pending | Pending | Pending | Pending |
+    | `remove_member` | Pending | Pending | Pending | Pending |
+    | `set_status` | Pending | Pending | Pending | Pending |
+    | `deposit` | Pending | Pending | Pending | Pending |
+    | `propose` | Pending | Pending | Pending | Pending |
+    | `approve` | Pending | Pending | Pending | Pending |
+    | `execute` | Pending | Pending | Pending | Pending |
+    | `close_proposal` | Pending | Pending | Pending | Pending |
+    | `init_note` | Pending | Pending | Pending | Pending |
+    | `resize_note` | Pending | Pending | Pending | Pending |
+    | `merge_notes` | Pending | Pending | Pending | Pending |
+    | **`.so` size** | Pending | Pending | Pending | Pending |
+  </Tab>
+  <Tab title="Pinocchio runtime">
+    Naclac on the Pinocchio runtime compared with Anchor v2 and Quasar.
+
+    ### Counter
+
+    | Instruction | Naclac bytemuck | Naclac wincode | Anchor v2 | Quasar |
+    | --- | --- | --- | --- | --- |
+    | `initialize` | Pending | Pending | Pending | Pending |
+    | `increment` | Pending | Pending | Pending | Pending |
+    | `decrement` | Pending | Pending | Pending | Pending |
+    | **`.so` size** | Pending | Pending | Pending | Pending |
+
+    ### Escrow
+
+    | Instruction | Naclac bytemuck | Naclac wincode | Anchor v2 | Quasar |
+    | --- | --- | --- | --- | --- |
+    | `make` | Pending | Pending | Pending | Pending |
+    | `take` | Pending | Pending | Pending | Pending |
+    | `cancel` | Pending | Pending | Pending | Pending |
+    | **`.so` size** | Pending | Pending | Pending | Pending |
+
+    ### Treasury
+
+    | Instruction | Naclac bytemuck | Naclac wincode | Anchor v2 | Quasar |
+    | --- | --- | --- | --- | --- |
+    | `create_treasury` | Pending | Pending | Pending | Pending |
+    | `add_member` | Pending | Pending | Pending | Pending |
+    | `remove_member` | Pending | Pending | Pending | Pending |
+    | `set_status` | Pending | Pending | Pending | Pending |
+    | `deposit` | Pending | Pending | Pending | Pending |
+    | `propose` | Pending | Pending | Pending | Pending |
+    | `approve` | Pending | Pending | Pending | Pending |
+    | `execute` | Pending | Pending | Pending | Pending |
+    | `close_proposal` | Pending | Pending | Pending | Pending |
+    | `init_note` | Pending | Pending | Pending | Pending |
+    | `resize_note` | Pending | Pending | Pending | Pending |
+    | `merge_notes` | Pending | Pending | Pending | Pending |
+    | **`.so` size** | Pending | Pending | Pending | Pending |
+  </Tab>
+</Tabs>
+
+## Which should I pick?
+
+<AccordionGroup>
+  <Accordion title="Pinocchio runtime with bytemuck">
+    The target for new Naclac programs. Use it when your account data has a fixed size.
+  </Accordion>
+  <Accordion title="Pinocchio runtime with wincode">
+    Use it when your accounts hold heap data such as `String` or `Vec`.
+  </Accordion>
+  <Accordion title="Solana runtime">
+    Use it when your program still depends on Solana SDK crates.
+  </Accordion>
+  <Accordion title="Borsh layout">
+    Use it for ecosystem compatibility, or as an easy first step when migrating from Anchor.
+  </Accordion>
+</AccordionGroup>
+
+See [Runtimes and layouts](/concepts/runtimes-and-layouts) for the full trade-offs and [Migrating from Anchor](/migrating-from-anchor) for migration paths.
+
+## Tool versions
+
+All results on this page were measured with these versions.
+
+| Tool | Version |
+| --- | --- |
+| Naclac | Pending |
+| Anchor v1 | Pending |
+| Anchor v2 | Pending |
+| Quasar | Pending |
+| Solana platform tools | Pending |
+| Rust | Pending |
+
+## Reproduce the results
+
+<Steps>
+  <Step title="Measure compute units">
+    Run `naclac profile` in the example's directory. It runs the Rust tests and prints the CU each instruction consumes. See [Compute profiling](/guides/compute-profiling).
+
+    ```bash
+    naclac profile
+    ```
+  </Step>
+  <Step title="Measure the .so size">
+    Build the program with the same flags the naclac CLI passes, then check the size of the deployed (stripped) `.so` in bytes.
+
+    ```bash
+    cargo build-sbf --tools-version v1.58 --arch v3
+    ```
+
+    Sizes in KB are the byte count divided by 1024.
+  </Step>
+  <Step title="Run the other frameworks">
+    Steps for the Anchor and Quasar versions of each program are added with their results.
+  </Step>
+</Steps>
+
+export const BenchChart = () => {
+  const P = null;
+  const DATA = {
+    solana: {
+      frameworks: ["Naclac bytemuck", "Naclac wincode", "Naclac borsh", "Anchor v1 (borsh)"],
+      programs: {
+        Counter: { initialize: [P, P, P, P], increment: [P, P, P, P], decrement: [P, P, P, P], size: [P, P, P, P] },
+        Escrow: { make: [P, P, P, P], take: [P, P, P, P], cancel: [P, P, P, P], size: [P, P, P, P] },
+        Treasury: {
+          create_treasury: [P, P, P, P], add_member: [P, P, P, P], remove_member: [P, P, P, P], set_status: [P, P, P, P],
+          deposit: [P, P, P, P], propose: [P, P, P, P], approve: [P, P, P, P], execute: [P, P, P, P],
+          close_proposal: [P, P, P, P], init_note: [P, P, P, P], resize_note: [P, P, P, P], merge_notes: [P, P, P, P],
+          size: [P, P, P, P],
+        },
+      },
+    },
+    pinocchio: {
+      frameworks: ["Naclac bytemuck", "Naclac wincode", "Anchor v2", "Quasar"],
+      programs: {
+        Counter: { initialize: [P, P, P, P], increment: [P, P, P, P], decrement: [P, P, P, P], size: [P, P, P, P] },
+        Escrow: { make: [P, P, P, P], take: [P, P, P, P], cancel: [P, P, P, P], size: [P, P, P, P] },
+        Treasury: {
+          create_treasury: [P, P, P, P], add_member: [P, P, P, P], remove_member: [P, P, P, P], set_status: [P, P, P, P],
+          deposit: [P, P, P, P], propose: [P, P, P, P], approve: [P, P, P, P], execute: [P, P, P, P],
+          close_proposal: [P, P, P, P], init_note: [P, P, P, P], resize_note: [P, P, P, P], merge_notes: [P, P, P, P],
+          size: [P, P, P, P],
+        },
+      },
+    },
+  };
+  const [runtime, setRuntime] = useState("pinocchio");
+  const [program, setProgram] = useState("Counter");
+  const [metric, setMetric] = useState("size");
+  const rt = DATA[runtime];
+  const metrics = Object.keys(rt.programs[program]);
+  const m = metrics.includes(metric) ? metric : "size";
+  const values = rt.programs[program][m];
+  const known = values.filter((v) => v !== null);
+  const max = known.length ? Math.max(...known) : 1;
+  const min = known.length ? Math.min(...known) : null;
+  const fmt = (v) => (m === "size" ? `${v.toLocaleString()} bytes (${(v / 1024).toFixed(2)} KB)` : `${v.toLocaleString()} CU`);
+  const ctl = { padding: "6px 10px", borderRadius: 8, border: "1px solid rgba(127,127,127,.35)", background: "transparent", color: "inherit", font: "inherit" };
+  const tab = (active) => ({ ...ctl, cursor: "pointer", border: active ? "2px solid #DC4B82" : ctl.border, background: active ? "rgba(220,75,130,.12)" : "transparent" });
+  return (
+    <div className="not-prose" style={{ border: "1px solid rgba(127,127,127,.25)", borderRadius: 12, padding: 16, display: "grid", gap: 14 }}>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+        <button type="button" style={tab(runtime === "pinocchio")} onClick={() => setRuntime("pinocchio")}>Pinocchio runtime</button>
+        <button type="button" style={tab(runtime === "solana")} onClick={() => setRuntime("solana")}>Solana runtime</button>
+      </div>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
+        <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
+          Program
+          <select style={ctl} value={program} onChange={(e) => setProgram(e.target.value)}>
+            {Object.keys(rt.programs).map((p) => <option key={p} value={p}>{p}</option>)}
+          </select>
+        </label>
+        <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
+          Metric
+          <select style={ctl} value={m} onChange={(e) => setMetric(e.target.value)}>
+            {metrics.map((k) => <option key={k} value={k}>{k === "size" ? ".so size" : `${k} (CU)`}</option>)}
+          </select>
+        </label>
+      </div>
+      <div style={{ display: "grid", gap: 10 }}>
+        {rt.frameworks.map((f, i) => {
+          const v = values[i];
+          const best = v !== null && v === min && known.length > 1;
+          const isNaclac = f.startsWith("Naclac");
+          return (
+            <div key={f} style={{ display: "grid", gridTemplateColumns: "minmax(110px, 150px) 1fr", alignItems: "center", gap: 10, fontSize: 13 }}>
+              <span style={{ minWidth: 0, fontWeight: isNaclac ? 600 : 400 }}>{f}</span>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+                {v === null ? (
+                  <span style={{ opacity: 0.6, fontStyle: "italic" }}>Pending</span>
+                ) : (
+                  <>
+                    <div style={{ height: 12, borderRadius: 6, minWidth: 4, width: `${(v / max) * 70}%`, background: isNaclac ? "#DC4B82" : "rgba(127,127,127,.55)" }} />
+                    <span style={{ whiteSpace: "nowrap" }}>{fmt(v)}{best ? " · lowest" : ""}</span>
+                  </>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <div style={{ fontSize: 12, opacity: 0.7 }}>Lower is better. Values appear here as each benchmark run finishes.</div>
+    </div>
+  );
+};

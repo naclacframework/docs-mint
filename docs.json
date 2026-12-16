@@ -85,6 +85,12 @@
             "pages": [
               "examples"
             ]
+          },
+          {
+            "group": "Benchmarks",
+            "pages": [
+              "benchmarks"
+            ]
           }
         ]
       },
