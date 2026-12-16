@@ -14,8 +14,10 @@ Results are split by runtime, because frameworks on the same runtime are the fai
 - **Solana runtime**: Naclac with the bytemuck, wincode and borsh layouts, compared with Anchor v1 (borsh).
 - **Pinocchio runtime**: Naclac with the bytemuck and wincode layouts, compared with Anchor v2 and Quasar.
 
+Every program, the test harness and the raw results are public. To verify that each result was tested and measured, read the source in [bench on GitHub](https://github.com/naclacframework/naclac-fw/tree/pending/bench).
+
 <Note>
-Benchmark runs are in progress. Cells marked **Pending** are filled in when each run finishes. More programs will be added after Counter, Escrow and Treasury.
+Counter results are final for the tool versions listed below. Cells marked **Pending** are filled in when the Escrow and Treasury runs finish.
 </Note>
 
 ## Compare at a glance
@@ -34,10 +36,10 @@ Pick a runtime, a program and a metric to compare frameworks side by side.
 
     | Instruction | Naclac bytemuck | Naclac wincode | Naclac borsh | Anchor v1 (borsh) |
     | --- | --- | --- | --- | --- |
-    | `initialize` | Pending | Pending | Pending | Pending |
-    | `increment` | Pending | Pending | Pending | Pending |
-    | `decrement` | Pending | Pending | Pending | Pending |
-    | **`.so` size** | Pending | Pending | Pending | Pending |
+    | `initialize` | 2,390 | 2,473 | 2,630 | 5,368 |
+    | `increment` | 967 | 1,105 | 1,215 | 3,323 |
+    | `decrement` | 964 | 1,102 | 1,212 | 3,325 |
+    | **`.so` size** | 15,528 bytes | 17,912 bytes | 19,632 bytes | 144,048 bytes |
 
     ### Escrow
 
@@ -73,10 +75,10 @@ Pick a runtime, a program and a metric to compare frameworks side by side.
 
     | Instruction | Naclac bytemuck | Naclac wincode | Anchor v2 | Quasar |
     | --- | --- | --- | --- | --- |
-    | `initialize` | Pending | Pending | Pending | Pending |
-    | `increment` | Pending | Pending | Pending | Pending |
-    | `decrement` | Pending | Pending | Pending | Pending |
-    | **`.so` size** | Pending | Pending | Pending | Pending |
+    | `initialize` | 1,779 | 1,798 | 1,863 | 1,868 |
+    | `increment` | 644 | 769 | 886 | 691 |
+    | `decrement` | 646 | 773 | 888 | 694 |
+    | **`.so` size** | 9,952 bytes | 11,624 bytes | 12,456 bytes | 10,960 bytes |
 
     ### Escrow
 
@@ -132,34 +134,27 @@ All results on this page were measured with these versions.
 
 | Tool | Version |
 | --- | --- |
-| Naclac | Pending |
-| Anchor v1 | Pending |
-| Anchor v2 | Pending |
-| Quasar | Pending |
-| Solana platform tools | Pending |
-| Rust | Pending |
+| Naclac | 0.1.0, commit `2bd455e` of `pending` |
+| Anchor v1 | 1.2.2 |
+| Anchor v2 | 2.0.0-rc.4, commit `abde9c2` |
+| Quasar | `master`, commit `b0de7db` |
+| Solana platform tools | v1.58 (`--arch v3`) |
 
 ## Reproduce the results
 
 <Steps>
-  <Step title="Measure compute units">
-    Run `naclac profile` in the example's directory. It runs the Rust tests and prints the CU each instruction consumes. See [Compute profiling](/guides/compute-profiling).
+  <Step title="Build every implementation">
+    Every program is built with the flags the naclac CLI passes, one program at a time.
 
     ```bash
-    naclac profile
+    cargo build-sbf --manifest-path <program>/Cargo.toml --tools-version v1.58 --arch v3
     ```
   </Step>
-  <Step title="Measure the .so size">
-    Build the program with the same flags the naclac CLI passes, then check the size of the deployed (stripped) `.so` in bytes.
-
-    ```bash
-    cargo build-sbf --tools-version v1.58 --arch v3
-    ```
-
-    Sizes in KB are the byte count divided by 1024.
+  <Step title="Measure compute units and size">
+    A single litesvm harness loads every built `.so`, checks that it behaves exactly like the others, then records the CU of each instruction and the stripped `.so` size in bytes. Sizes in KB are the byte count divided by 1024.
   </Step>
-  <Step title="Run the other frameworks">
-    Steps for the Anchor and Quasar versions of each program are added with their results.
+  <Step title="Run it yourself">
+    The programs, the harness, the exact commands and the raw results are in [bench on GitHub](https://github.com/naclacframework/naclac-fw/tree/pending/bench). Each program has its own folder. Start with `RESULTS.md` in it, and read `SPEC.md` to see exactly what every implementation does.
   </Step>
 </Steps>
 
@@ -169,7 +164,7 @@ export const BenchChart = () => {
     solana: {
       frameworks: ["Naclac bytemuck", "Naclac wincode", "Naclac borsh", "Anchor v1 (borsh)"],
       programs: {
-        Counter: { initialize: [P, P, P, P], increment: [P, P, P, P], decrement: [P, P, P, P], size: [P, P, P, P] },
+        Counter: { initialize: [2390, 2473, 2630, 5368], increment: [967, 1105, 1215, 3323], decrement: [964, 1102, 1212, 3325], size: [15528, 17912, 19632, 144048] },
         Escrow: { make: [P, P, P, P], take: [P, P, P, P], cancel: [P, P, P, P], size: [P, P, P, P] },
         Treasury: {
           create_treasury: [P, P, P, P], add_member: [P, P, P, P], remove_member: [P, P, P, P], set_status: [P, P, P, P],
@@ -182,7 +177,7 @@ export const BenchChart = () => {
     pinocchio: {
       frameworks: ["Naclac bytemuck", "Naclac wincode", "Anchor v2", "Quasar"],
       programs: {
-        Counter: { initialize: [P, P, P, P], increment: [P, P, P, P], decrement: [P, P, P, P], size: [P, P, P, P] },
+        Counter: { initialize: [1779, 1798, 1863, 1868], increment: [644, 769, 886, 691], decrement: [646, 773, 888, 694], size: [9952, 11624, 12456, 10960] },
         Escrow: { make: [P, P, P, P], take: [P, P, P, P], cancel: [P, P, P, P], size: [P, P, P, P] },
         Treasury: {
           create_treasury: [P, P, P, P], add_member: [P, P, P, P], remove_member: [P, P, P, P], set_status: [P, P, P, P],
