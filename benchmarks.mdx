@@ -17,7 +17,7 @@ Results are split by runtime, because frameworks on the same runtime are the fai
 Every program, the test harness and the raw results are public. To verify that each result was tested and measured, read the source in [bench on GitHub](https://github.com/naclacframework/naclac-fw/tree/pending/bench).
 
 <Note>
-Counter results are final for the tool versions listed below. Cells marked **Pending** are filled in when the Escrow and Treasury runs finish.
+Counter, Escrow and Treasury results are final for the tool versions listed below.
 </Note>
 
 ## Compare at a glance
@@ -45,28 +45,28 @@ Pick a runtime, a program and a metric to compare frameworks side by side.
 
     | Instruction | Naclac bytemuck | Naclac wincode | Naclac borsh | Anchor v1 (borsh) |
     | --- | --- | --- | --- | --- |
-    | `make` | Pending | Pending | Pending | Pending |
-    | `take` | Pending | Pending | Pending | Pending |
-    | `cancel` | Pending | Pending | Pending | Pending |
-    | **`.so` size** | Pending | Pending | Pending | Pending |
+    | `make` | 5,509 | 6,090 | 6,318 | 11,064 |
+    | `take` | 7,840 | 8,600 | 8,822 | 15,791 |
+    | `cancel` | 5,322 | 5,842 | 6,084 | 9,844 |
+    | **`.so` size** | 30,472 bytes | 39,128 bytes | 61,560 bytes | 213,448 bytes |
 
     ### Treasury
 
     | Instruction | Naclac bytemuck | Naclac wincode | Naclac borsh | Anchor v1 (borsh) |
     | --- | --- | --- | --- | --- |
-    | `create_treasury` | Pending | Pending | Pending | Pending |
-    | `add_member` | Pending | Pending | Pending | Pending |
-    | `remove_member` | Pending | Pending | Pending | Pending |
-    | `set_status` | Pending | Pending | Pending | Pending |
-    | `deposit` | Pending | Pending | Pending | Pending |
-    | `propose` | Pending | Pending | Pending | Pending |
-    | `approve` | Pending | Pending | Pending | Pending |
-    | `execute` | Pending | Pending | Pending | Pending |
-    | `close_proposal` | Pending | Pending | Pending | Pending |
-    | `init_note` | Pending | Pending | Pending | Pending |
-    | `resize_note` | Pending | Pending | Pending | Pending |
-    | `merge_notes` | Pending | Pending | Pending | Pending |
-    | **`.so` size** | Pending | Pending | Pending | Pending |
+    | `create_treasury` | 3,261 | 3,614 | 3,850 | 7,909 |
+    | `add_member` | 477 | 835 | 1,193 | 1,943 |
+    | `remove_member` | 561 | 868 | 1,619 | 2,290 |
+    | `set_status` | 451 | 801 | 1,393 | 2,077 |
+    | `deposit` | 2,463 | 2,859 | 3,415 | 5,902 |
+    | `propose` | 3,012 | 3,791 | 4,716 | 8,233 |
+    | `approve` | 878 | 1,587 | 2,330 | 3,007 |
+    | `execute` | 4,585 | 5,394 | 6,600 | 10,512 |
+    | `close_proposal` | 608 | 1,104 | 1,652 | 1,698 |
+    | `init_note` | 2,491 | 2,642 | 2,813 | 5,610 |
+    | `resize_note` | 2,111 | 2,229 | 2,427 | 3,976 |
+    | `merge_notes` | 612 | 875 | 1,222 | 2,575 |
+    | **`.so` size** | 42,848 bytes | 55,488 bytes | 87,648 bytes | 264,880 bytes |
   </Tab>
   <Tab title="Pinocchio runtime">
     Naclac on the Pinocchio runtime compared with Anchor v2 and Quasar.
@@ -75,37 +75,37 @@ Pick a runtime, a program and a metric to compare frameworks side by side.
 
     | Instruction | Naclac bytemuck | Naclac wincode | Anchor v2 | Quasar |
     | --- | --- | --- | --- | --- |
-    | `initialize` | 1,779 | 1,798 | 1,863 | 1,868 |
-    | `increment` | 644 | 769 | 886 | 691 |
-    | `decrement` | 646 | 773 | 888 | 694 |
-    | **`.so` size** | 9,952 bytes | 11,624 bytes | 12,456 bytes | 10,960 bytes |
+    | `initialize` | 1,779 | 1,798 | 1,879 | 1,868 |
+    | `increment` | 644 | 769 | 901 | 691 |
+    | `decrement` | 646 | 773 | 903 | 694 |
+    | **`.so` size** | 9,952 bytes | 11,624 bytes | 12,672 bytes | 10,960 bytes |
 
     ### Escrow
 
     | Instruction | Naclac bytemuck | Naclac wincode | Anchor v2 | Quasar |
     | --- | --- | --- | --- | --- |
-    | `make` | Pending | Pending | Pending | Pending |
-    | `take` | Pending | Pending | Pending | Pending |
-    | `cancel` | Pending | Pending | Pending | Pending |
-    | **`.so` size** | Pending | Pending | Pending | Pending |
+    | `make` | 3,727 | 4,242 | 8,803 | 3,769 |
+    | `take` | 4,706 | 5,528 | 17,837 | 4,731 |
+    | `cancel` | 3,253 | 3,774 | 11,870 | 3,313 |
+    | **`.so` size** | 26,720 bytes | 35,400 bytes | 66,888 bytes | 30,392 bytes |
 
     ### Treasury
 
     | Instruction | Naclac bytemuck | Naclac wincode | Anchor v2 | Quasar |
     | --- | --- | --- | --- | --- |
-    | `create_treasury` | Pending | Pending | Pending | Pending |
-    | `add_member` | Pending | Pending | Pending | Pending |
-    | `remove_member` | Pending | Pending | Pending | Pending |
-    | `set_status` | Pending | Pending | Pending | Pending |
-    | `deposit` | Pending | Pending | Pending | Pending |
-    | `propose` | Pending | Pending | Pending | Pending |
-    | `approve` | Pending | Pending | Pending | Pending |
-    | `execute` | Pending | Pending | Pending | Pending |
-    | `close_proposal` | Pending | Pending | Pending | Pending |
-    | `init_note` | Pending | Pending | Pending | Pending |
-    | `resize_note` | Pending | Pending | Pending | Pending |
-    | `merge_notes` | Pending | Pending | Pending | Pending |
-    | **`.so` size** | Pending | Pending | Pending | Pending |
+    | `create_treasury` | 2,463 | 2,871 | 2,648 | 2,537 |
+    | `add_member` | 116 | 471 | 201 | 192 |
+    | `remove_member` | 197 | 483 | 282 | 252 |
+    | `set_status` | 96 | 414 | 182 | 182 |
+    | `deposit` | 1,776 | 2,144 | 3,604 | 1,965 |
+    | `propose` | 2,200 | 2,943 | 2,344 | 2,200 |
+    | `approve` | 335 | 970 | 460 | 399 |
+    | `execute` | 3,140 | 3,902 | 5,793 | 3,592 |
+    | `close_proposal` | 107 | 600 | 201 | 155 |
+    | `init_note` | 1,824 | 1,846 | 1,979 | 1,893 |
+    | `resize_note` | 1,480 | 1,523 | 1,611 | 1,520 |
+    | `merge_notes` | 143 | 323 | 278 | 238 |
+    | **`.so` size** | 40,376 bytes | 54,832 bytes | 74,352 bytes | 45,040 bytes |
   </Tab>
 </Tabs>
 
@@ -134,11 +134,15 @@ All results on this page were measured with these versions.
 
 | Tool | Version |
 | --- | --- |
-| Naclac | 0.1.0, commit `2bd455e` of `pending` |
+| Naclac | 0.1.0, commit `a9348cf` of `pending` for Counter and Escrow, commit `0738ad6` for Treasury |
 | Anchor v1 | 1.2.2 |
 | Anchor v2 | 2.0.0-rc.4, commit `abde9c2` |
 | Quasar | `master`, commit `b0de7db` |
-| Solana platform tools | v1.58 (`--arch v3`) |
+| Solana platform tools | v1.58 (`--arch v3` for Counter and Treasury, `--arch v2` for Escrow) |
+
+<Note>
+Escrow is built with `--arch v2` for every framework. Anchor's SPL crates currently fail to link for SBPF v3, so the Escrow results use v2 until that is fixed. Counter and Treasury do not use SPL crates and are built with `--arch v3`.
+</Note>
 
 ## Reproduce the results
 
@@ -147,7 +151,7 @@ All results on this page were measured with these versions.
     Every program is built with the flags the naclac CLI passes, one program at a time.
 
     ```bash
-    cargo build-sbf --manifest-path <program>/Cargo.toml --tools-version v1.58 --arch v3
+    cargo build-sbf --manifest-path <program>/Cargo.toml --tools-version v1.58 --arch <v3 for Counter and Treasury, v2 for Escrow>
     ```
   </Step>
   <Step title="Measure compute units and size">
@@ -159,31 +163,30 @@ All results on this page were measured with these versions.
 </Steps>
 
 export const BenchChart = () => {
-  const P = null;
   const DATA = {
     solana: {
       frameworks: ["Naclac bytemuck", "Naclac wincode", "Naclac borsh", "Anchor v1 (borsh)"],
       programs: {
         Counter: { initialize: [2390, 2473, 2630, 5368], increment: [967, 1105, 1215, 3323], decrement: [964, 1102, 1212, 3325], size: [15528, 17912, 19632, 144048] },
-        Escrow: { make: [P, P, P, P], take: [P, P, P, P], cancel: [P, P, P, P], size: [P, P, P, P] },
+        Escrow: { make: [5509, 6090, 6318, 11064], take: [7840, 8600, 8822, 15791], cancel: [5322, 5842, 6084, 9844], size: [30472, 39128, 61560, 213448] },
         Treasury: {
-          create_treasury: [P, P, P, P], add_member: [P, P, P, P], remove_member: [P, P, P, P], set_status: [P, P, P, P],
-          deposit: [P, P, P, P], propose: [P, P, P, P], approve: [P, P, P, P], execute: [P, P, P, P],
-          close_proposal: [P, P, P, P], init_note: [P, P, P, P], resize_note: [P, P, P, P], merge_notes: [P, P, P, P],
-          size: [P, P, P, P],
+          create_treasury: [3261, 3614, 3850, 7909], add_member: [477, 835, 1193, 1943], remove_member: [561, 868, 1619, 2290], set_status: [451, 801, 1393, 2077],
+          deposit: [2463, 2859, 3415, 5902], propose: [3012, 3791, 4716, 8233], approve: [878, 1587, 2330, 3007], execute: [4585, 5394, 6600, 10512],
+          close_proposal: [608, 1104, 1652, 1698], init_note: [2491, 2642, 2813, 5610], resize_note: [2111, 2229, 2427, 3976], merge_notes: [612, 875, 1222, 2575],
+          size: [42848, 55488, 87648, 264880],
         },
       },
     },
     pinocchio: {
       frameworks: ["Naclac bytemuck", "Naclac wincode", "Anchor v2", "Quasar"],
       programs: {
-        Counter: { initialize: [1779, 1798, 1863, 1868], increment: [644, 769, 886, 691], decrement: [646, 773, 888, 694], size: [9952, 11624, 12456, 10960] },
-        Escrow: { make: [P, P, P, P], take: [P, P, P, P], cancel: [P, P, P, P], size: [P, P, P, P] },
+        Counter: { initialize: [1779, 1798, 1879, 1868], increment: [644, 769, 901, 691], decrement: [646, 773, 903, 694], size: [9952, 11624, 12672, 10960] },
+        Escrow: { make: [3727, 4242, 8803, 3769], take: [4706, 5528, 17837, 4731], cancel: [3253, 3774, 11870, 3313], size: [26720, 35400, 66888, 30392] },
         Treasury: {
-          create_treasury: [P, P, P, P], add_member: [P, P, P, P], remove_member: [P, P, P, P], set_status: [P, P, P, P],
-          deposit: [P, P, P, P], propose: [P, P, P, P], approve: [P, P, P, P], execute: [P, P, P, P],
-          close_proposal: [P, P, P, P], init_note: [P, P, P, P], resize_note: [P, P, P, P], merge_notes: [P, P, P, P],
-          size: [P, P, P, P],
+          create_treasury: [2463, 2871, 2648, 2537], add_member: [116, 471, 201, 192], remove_member: [197, 483, 282, 252], set_status: [96, 414, 182, 182],
+          deposit: [1776, 2144, 3604, 1965], propose: [2200, 2943, 2344, 2200], approve: [335, 970, 460, 399], execute: [3140, 3902, 5793, 3592],
+          close_proposal: [107, 600, 201, 155], init_note: [1824, 1846, 1979, 1893], resize_note: [1480, 1523, 1611, 1520], merge_notes: [143, 323, 278, 238],
+          size: [40376, 54832, 74352, 45040],
         },
       },
     },
@@ -243,7 +246,7 @@ export const BenchChart = () => {
           );
         })}
       </div>
-      <div style={{ fontSize: 12, opacity: 0.7 }}>Lower is better. Values appear here as each benchmark run finishes.</div>
+      <div style={{ fontSize: 12, opacity: 0.7 }}>Lower is better.</div>
     </div>
   );
 };
