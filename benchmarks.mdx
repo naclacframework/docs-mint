@@ -34,38 +34,44 @@ Pick a runtime, a program and a metric to compare frameworks side by side.
 
     ### Counter
 
+    A counter account per user. Each authority gets one PDA (seeds `counter` and the authority) that stores a `u64` count and its owner. Only that authority can change the count, with checked math and an event on every change.
+
     | Instruction | Naclac bytemuck | Naclac wincode | Naclac borsh | Anchor v1 (borsh) |
     | --- | --- | --- | --- | --- |
-    | `initialize` | 2,390 | 2,473 | 2,630 | 5,368 |
-    | `increment` | 967 | 1,105 | 1,215 | 3,323 |
-    | `decrement` | 964 | 1,102 | 1,212 | 3,325 |
+    | <Tooltip tip="Creates the payer's counter PDA, stores the payer as authority and sets the count to 0.">`initialize`</Tooltip> | 2,390 | 2,473 | 2,630 | 5,368 |
+    | <Tooltip tip="Checks the authority, adds 1 to the count with overflow protection and emits a CounterIncremented event.">`increment`</Tooltip> | 967 | 1,105 | 1,215 | 3,323 |
+    | <Tooltip tip="Checks the authority, subtracts 1 from the count with underflow protection and emits a CounterDecremented event.">`decrement`</Tooltip> | 964 | 1,102 | 1,212 | 3,325 |
     | **`.so` size** | 15,528 bytes | 17,912 bytes | 19,632 bytes | 144,048 bytes |
 
     ### Escrow
 
+    A two-token swap. The maker locks token A in a vault owned by an escrow PDA and asks for an amount of token B. A taker completes the swap, or the maker cancels and gets token A back. Every instruction uses SPL Token CPIs.
+
     | Instruction | Naclac bytemuck | Naclac wincode | Naclac borsh | Anchor v1 (borsh) |
     | --- | --- | --- | --- | --- |
-    | `make` | 5,509 | 6,090 | 6,318 | 11,064 |
-    | `take` | 7,840 | 8,600 | 8,822 | 15,791 |
-    | `cancel` | 5,322 | 5,842 | 6,084 | 9,844 |
+    | <Tooltip tip="Creates the escrow PDA with the offer (mints and amounts), then transfers amount A from the maker into the vault.">`make`</Tooltip> | 5,509 | 6,090 | 6,318 | 11,064 |
+    | <Tooltip tip="The taker pays amount B to the maker. The escrow PDA signs to send amount A from the vault to the taker, then the vault and escrow are closed to the maker.">`take`</Tooltip> | 7,840 | 8,600 | 8,822 | 15,791 |
+    | <Tooltip tip="The escrow PDA signs to return amount A from the vault to the maker, then the vault and escrow are closed to the maker.">`cancel`</Tooltip> | 5,322 | 5,842 | 6,084 | 9,844 |
     | **`.so` size** | 30,472 bytes | 39,128 bytes | 61,560 bytes | 213,448 bytes |
 
     ### Treasury
 
+    A multisig SOL treasury. An admin manages up to 5 members, an approval threshold and an Active or Paused status. Members propose payouts from a vault PDA, approve them, and execute them once enough members approve. Small note accounts exercise account creation, resizing and two mutable accounts of the same type.
+
     | Instruction | Naclac bytemuck | Naclac wincode | Naclac borsh | Anchor v1 (borsh) |
     | --- | --- | --- | --- | --- |
-    | `create_treasury` | 3,261 | 3,614 | 3,850 | 7,909 |
-    | `add_member` | 477 | 835 | 1,193 | 1,943 |
-    | `remove_member` | 561 | 868 | 1,619 | 2,290 |
-    | `set_status` | 451 | 801 | 1,393 | 2,077 |
-    | `deposit` | 2,463 | 2,859 | 3,415 | 5,902 |
-    | `propose` | 3,012 | 3,791 | 4,716 | 8,233 |
-    | `approve` | 878 | 1,587 | 2,330 | 3,007 |
-    | `execute` | 4,585 | 5,394 | 6,600 | 10,512 |
-    | `close_proposal` | 608 | 1,104 | 1,652 | 1,698 |
-    | `init_note` | 2,491 | 2,642 | 2,813 | 5,610 |
-    | `resize_note` | 2,111 | 2,229 | 2,427 | 3,976 |
-    | `merge_notes` | 612 | 875 | 1,222 | 2,575 |
+    | <Tooltip tip="Creates the treasury PDA for the admin with a threshold between 1 and 5 and sets the status to Active.">`create_treasury`</Tooltip> | 3,261 | 3,614 | 3,850 | 7,909 |
+    | <Tooltip tip="Admin only. Adds a member, rejecting duplicates and a full member list.">`add_member`</Tooltip> | 477 | 835 | 1,193 | 1,943 |
+    | <Tooltip tip="Admin only. Removes a member, as long as more members than the threshold remain.">`remove_member`</Tooltip> | 561 | 868 | 1,619 | 2,290 |
+    | <Tooltip tip="Admin only. Switches the treasury between Active and Paused. Setting the current status fails.">`set_status`</Tooltip> | 451 | 801 | 1,393 | 2,077 |
+    | <Tooltip tip="Transfers lamports from the depositor into the vault PDA. The treasury must be Active and the amount above 0.">`deposit`</Tooltip> | 2,463 | 2,859 | 3,415 | 5,902 |
+    | <Tooltip tip="A member creates a proposal PDA to pay a recipient before a deadline. Takes an optional note account and increments it when present.">`propose`</Tooltip> | 3,012 | 3,791 | 4,716 | 8,233 |
+    | <Tooltip tip="Records approvals from members passed as signing remaining accounts. Each must be a member and approve only once.">`approve`</Tooltip> | 878 | 1,587 | 2,330 | 3,007 |
+    | <Tooltip tip="A member executes a proposal with enough approvals before its deadline. The vault PDA signs a SOL transfer to the recipient and a CPI event is emitted.">`execute`</Tooltip> | 4,585 | 5,394 | 6,600 | 10,512 |
+    | <Tooltip tip="Closes an executed proposal and returns its rent to the proposer.">`close_proposal`</Tooltip> | 608 | 1,104 | 1,652 | 1,698 |
+    | <Tooltip tip="Creates a note PDA for the authority with an id and a count.">`init_note`</Tooltip> | 2,491 | 2,642 | 2,813 | 5,610 |
+    | <Tooltip tip="Reallocates a note account to a new size, paid by the authority.">`resize_note`</Tooltip> | 2,111 | 2,229 | 2,427 | 3,976 |
+    | <Tooltip tip="Moves an amount of count from one note to another. Both notes must belong to the authority.">`merge_notes`</Tooltip> | 612 | 875 | 1,222 | 2,575 |
     | **`.so` size** | 42,848 bytes | 55,488 bytes | 87,648 bytes | 264,880 bytes |
 
     ### Types lab
@@ -76,83 +82,83 @@ Pick a runtime, a program and a metric to compare frameworks side by side.
 
     | Instruction | Naclac bytemuck | Naclac wincode | Naclac borsh | Anchor v1 (borsh) |
     | --- | --- | --- | --- | --- |
-    | `touch_scalars` | 683 | 709 | 913 | 2,271 |
-    | `set_u64` | 665 | 808 | 1,290 | 3,302 |
-    | `check_u64` | 692 | 716 | 926 | 2,275 |
-    | `set_u128` | 665 | 806 | 1,292 | 3,304 |
-    | `check_u128` | 695 | 719 | 928 | 2,278 |
-    | `set_bool` | 668 | 808 | 1,287 | 3,301 |
-    | `check_bool` | 699 | 721 | 928 | 2,280 |
-    | `set_address` | 677 | 823 | 1,356 | 3,333 |
-    | `check_address` | 723 | 745 | 973 | 2,305 |
-    | `set_bytes` | 665 | 809 | 1,325 | 3,316 |
-    | `check_bytes` | 690 | 714 | 948 | 2,287 |
+    | <Tooltip tip="Baseline. Loads the scalars account and does nothing.">`touch_scalars`</Tooltip> | 683 | 709 | 913 | 2,271 |
+    | <Tooltip tip="Writes a u64 field.">`set_u64`</Tooltip> | 665 | 808 | 1,290 | 3,302 |
+    | <Tooltip tip="Reads the u64 field and checks it equals the argument.">`check_u64`</Tooltip> | 692 | 716 | 926 | 2,275 |
+    | <Tooltip tip="Writes a u128 field.">`set_u128`</Tooltip> | 665 | 806 | 1,292 | 3,304 |
+    | <Tooltip tip="Reads the u128 field and checks it equals the argument.">`check_u128`</Tooltip> | 695 | 719 | 928 | 2,278 |
+    | <Tooltip tip="Writes a bool field.">`set_bool`</Tooltip> | 668 | 808 | 1,287 | 3,301 |
+    | <Tooltip tip="Reads the bool field and checks it equals the argument.">`check_bool`</Tooltip> | 699 | 721 | 928 | 2,280 |
+    | <Tooltip tip="Writes a 32-byte address field.">`set_address`</Tooltip> | 677 | 823 | 1,356 | 3,333 |
+    | <Tooltip tip="Reads the address field and checks it equals the argument.">`check_address`</Tooltip> | 723 | 745 | 973 | 2,305 |
+    | <Tooltip tip="Writes an [u8; 8] byte array field.">`set_bytes`</Tooltip> | 665 | 809 | 1,325 | 3,316 |
+    | <Tooltip tip="Reads the byte array field and checks it equals the argument.">`check_bytes`</Tooltip> | 690 | 714 | 948 | 2,287 |
 
     #### Unit enum
 
     | Instruction | Naclac bytemuck | Naclac wincode | Naclac borsh | Anchor v1 (borsh) |
     | --- | --- | --- | --- | --- |
-    | `touch_colors` | 655 | 690 | 729 | 2,171 |
-    | `set_color` | 657 | 739 | 862 | 2,860 |
-    | `check_color` | 679 | 702 | 776 | 2,181 |
+    | <Tooltip tip="Baseline. Loads the colors account and does nothing.">`touch_colors`</Tooltip> | 655 | 690 | 729 | 2,171 |
+    | <Tooltip tip="Writes a unit enum field (Red, Green or Blue).">`set_color`</Tooltip> | 657 | 739 | 862 | 2,860 |
+    | <Tooltip tip="Reads the enum field and checks it equals the argument.">`check_color`</Tooltip> | 679 | 702 | 776 | 2,181 |
 
     #### Enum with data
 
     | Instruction | Naclac bytemuck | Naclac wincode | Naclac borsh | Anchor v1 (borsh) |
     | --- | --- | --- | --- | --- |
-    | `touch_actions` | 651 | 732 | 739 | 2,212 |
-    | `set_action` | 714 | 849 | 988 | 3,002 |
-    | `check_action` | 704 | 782 | 829 | 2,263 |
+    | <Tooltip tip="Baseline. Loads the actions account and does nothing.">`touch_actions`</Tooltip> | 651 | 732 | 739 | 2,212 |
+    | <Tooltip tip="Writes an enum with data: Pause, SetFee with a fee, or Transfer with an amount and an address.">`set_action`</Tooltip> | 714 | 849 | 988 | 3,002 |
+    | <Tooltip tip="Reads the enum with data and checks its variant and fields match the arguments.">`check_action`</Tooltip> | 704 | 782 | 829 | 2,263 |
 
     #### Option in an account
 
     | Instruction | Naclac bytemuck | Naclac wincode | Naclac borsh | Anchor v1 (borsh) |
     | --- | --- | --- | --- | --- |
-    | `touch_maybes` | 683 | 692 | 698 | 2,170 |
-    | `set_some` | 668 | 791 | 856 | 2,904 |
-    | `clear_maybe` | 662 | 790 | 819 | 2,870 |
-    | `check_some` | 698 | 706 | 717 | 2,178 |
-    | `check_none` | 689 | 695 | 701 | 2,171 |
+    | <Tooltip tip="Baseline. Loads the maybes account and does nothing.">`touch_maybes`</Tooltip> | 683 | 692 | 698 | 2,170 |
+    | <Tooltip tip="Sets an optional u64 field to Some(value).">`set_some`</Tooltip> | 668 | 791 | 856 | 2,904 |
+    | <Tooltip tip="Sets the optional field to None.">`clear_maybe`</Tooltip> | 662 | 790 | 819 | 2,870 |
+    | <Tooltip tip="Checks the optional field is Some and equals the argument.">`check_some`</Tooltip> | 698 | 706 | 717 | 2,178 |
+    | <Tooltip tip="Checks the optional field is None.">`check_none`</Tooltip> | 689 | 695 | 701 | 2,171 |
 
     #### Fixed-capacity vec
 
     | Instruction | Naclac bytemuck | Naclac wincode | Naclac borsh | Anchor v1 (borsh) |
     | --- | --- | --- | --- | --- |
-    | `touch_scores` | 683 | 727 | 710 | 2,172 |
-    | `push_score` | 678 | 928 | 1,017 | 3,062 |
-    | `pop_score` | 697 | 875 | 1,043 | 3,105 |
-    | `check_scores` | 703 | 776 | 794 | 2,233 |
+    | <Tooltip tip="Baseline. Loads the scores account and does nothing.">`touch_scores`</Tooltip> | 683 | 727 | 710 | 2,172 |
+    | <Tooltip tip="Pushes a u64 onto a vec with a capacity of 4. Fails when full.">`push_score`</Tooltip> | 678 | 928 | 1,017 | 3,062 |
+    | <Tooltip tip="Removes the last value from the vec. Fails when empty.">`pop_score`</Tooltip> | 697 | 875 | 1,043 | 3,105 |
+    | <Tooltip tip="Checks the vec length and its last value against the arguments.">`check_scores`</Tooltip> | 703 | 776 | 794 | 2,233 |
 
     #### Fixed-capacity string
 
     | Instruction | Naclac bytemuck | Naclac wincode | Naclac borsh | Anchor v1 (borsh) |
     | --- | --- | --- | --- | --- |
-    | `touch_labels` | 685 | 735 | 755 | 2,204 |
-    | `set_label` | 758 | 986 | 1,069 | 3,084 |
-    | `clear_label` | 684 | 962 | 1,083 | 3,117 |
-    | `check_label` | 726 | 883 | 1,006 | 2,418 |
+    | <Tooltip tip="Baseline. Loads the labels account and does nothing.">`touch_labels`</Tooltip> | 685 | 735 | 755 | 2,204 |
+    | <Tooltip tip="Validates up to 8 bytes as UTF-8 and stores them in a string with a capacity of 16.">`set_label`</Tooltip> | 758 | 986 | 1,069 | 3,084 |
+    | <Tooltip tip="Clears the string.">`clear_label`</Tooltip> | 684 | 962 | 1,083 | 3,117 |
+    | <Tooltip tip="Checks the stored string equals the given bytes.">`check_label`</Tooltip> | 726 | 883 | 1,006 | 2,418 |
 
     #### Events
 
     | Instruction | Naclac bytemuck | Naclac wincode | Naclac borsh | Anchor v1 (borsh) |
     | --- | --- | --- | --- | --- |
-    | `noop` | 266 | 266 | 267 | 329 |
-    | `emit_log_event` | 552 | 590 | 629 | 633 |
-    | `emit_cpi_event` | 1,862 | 1,895 | 1,944 | 2,407 |
+    | <Tooltip tip="Baseline. Takes a signer and does nothing.">`noop`</Tooltip> | 266 | 266 | 267 | 329 |
+    | <Tooltip tip="Emits an event with a u64 and an address through the program log.">`emit_log_event`</Tooltip> | 552 | 590 | 629 | 633 |
+    | <Tooltip tip="Emits the same event through a self-CPI.">`emit_cpi_event`</Tooltip> | 1,862 | 1,895 | 1,944 | 2,407 |
 
     #### Optional account
 
     | Instruction | Naclac bytemuck | Naclac wincode | Naclac borsh | Anchor v1 (borsh) |
     | --- | --- | --- | --- | --- |
-    | `bump_slot_absent` | 401 | 401 | 410 | 564 |
-    | `bump_slot_present` | 647 | 691 | 795 | 2,860 |
-    | `check_slot` | 674 | 680 | 673 | 2,152 |
+    | <Tooltip tip="bump_slot called without its optional slot account, so nothing is written.">`bump_slot_absent`</Tooltip> | 401 | 401 | 410 | 564 |
+    | <Tooltip tip="bump_slot called with the optional slot account, which adds 1 to its value.">`bump_slot_present`</Tooltip> | 647 | 691 | 795 | 2,860 |
+    | <Tooltip tip="Checks the slot account's value equals the argument.">`check_slot`</Tooltip> | 674 | 680 | 673 | 2,152 |
 
     #### Account creation and size
 
     | Instruction | Naclac bytemuck | Naclac wincode | Naclac borsh | Anchor v1 (borsh) |
     | --- | --- | --- | --- | --- |
-    | `init_scalars` | 2,409 | 2,537 | 2,987 | 5,827 |
+    | <Tooltip tip="Creates the scalars PDA for the authority, measuring the cost of account creation.">`init_scalars`</Tooltip> | 2,409 | 2,537 | 2,987 | 5,827 |
     | **`.so` size** | 65,192 bytes | 85,376 bytes | 128,008 bytes | 313,320 bytes |
   </Tab>
   <Tab title="Pinocchio runtime">
@@ -160,38 +166,44 @@ Pick a runtime, a program and a metric to compare frameworks side by side.
 
     ### Counter
 
+    A counter account per user. Each authority gets one PDA (seeds `counter` and the authority) that stores a `u64` count and its owner. Only that authority can change the count, with checked math and an event on every change.
+
     | Instruction | Naclac bytemuck | Naclac wincode | Anchor v2 | Quasar |
     | --- | --- | --- | --- | --- |
-    | `initialize` | 1,779 | 1,798 | 1,879 | 1,868 |
-    | `increment` | 644 | 769 | 901 | 691 |
-    | `decrement` | 646 | 773 | 903 | 694 |
+    | <Tooltip tip="Creates the payer's counter PDA, stores the payer as authority and sets the count to 0.">`initialize`</Tooltip> | 1,779 | 1,798 | 1,879 | 1,868 |
+    | <Tooltip tip="Checks the authority, adds 1 to the count with overflow protection and emits a CounterIncremented event.">`increment`</Tooltip> | 644 | 769 | 901 | 691 |
+    | <Tooltip tip="Checks the authority, subtracts 1 from the count with underflow protection and emits a CounterDecremented event.">`decrement`</Tooltip> | 646 | 773 | 903 | 694 |
     | **`.so` size** | 9,952 bytes | 11,624 bytes | 12,672 bytes | 10,960 bytes |
 
     ### Escrow
 
+    A two-token swap. The maker locks token A in a vault owned by an escrow PDA and asks for an amount of token B. A taker completes the swap, or the maker cancels and gets token A back. Every instruction uses SPL Token CPIs.
+
     | Instruction | Naclac bytemuck | Naclac wincode | Anchor v2 | Quasar |
     | --- | --- | --- | --- | --- |
-    | `make` | 3,727 | 4,242 | 8,803 | 3,769 |
-    | `take` | 4,706 | 5,528 | 17,837 | 4,731 |
-    | `cancel` | 3,253 | 3,774 | 11,870 | 3,313 |
+    | <Tooltip tip="Creates the escrow PDA with the offer (mints and amounts), then transfers amount A from the maker into the vault.">`make`</Tooltip> | 3,727 | 4,242 | 8,803 | 3,769 |
+    | <Tooltip tip="The taker pays amount B to the maker. The escrow PDA signs to send amount A from the vault to the taker, then the vault and escrow are closed to the maker.">`take`</Tooltip> | 4,706 | 5,528 | 17,837 | 4,731 |
+    | <Tooltip tip="The escrow PDA signs to return amount A from the vault to the maker, then the vault and escrow are closed to the maker.">`cancel`</Tooltip> | 3,253 | 3,774 | 11,870 | 3,313 |
     | **`.so` size** | 26,720 bytes | 35,400 bytes | 66,888 bytes | 30,392 bytes |
 
     ### Treasury
 
+    A multisig SOL treasury. An admin manages up to 5 members, an approval threshold and an Active or Paused status. Members propose payouts from a vault PDA, approve them, and execute them once enough members approve. Small note accounts exercise account creation, resizing and two mutable accounts of the same type.
+
     | Instruction | Naclac bytemuck | Naclac wincode | Anchor v2 | Quasar |
     | --- | --- | --- | --- | --- |
-    | `create_treasury` | 2,463 | 2,871 | 2,648 | 2,537 |
-    | `add_member` | 116 | 471 | 201 | 192 |
-    | `remove_member` | 197 | 483 | 282 | 252 |
-    | `set_status` | 96 | 414 | 182 | 182 |
-    | `deposit` | 1,776 | 2,144 | 3,604 | 1,965 |
-    | `propose` | 2,200 | 2,943 | 2,344 | 2,200 |
-    | `approve` | 335 | 970 | 460 | 399 |
-    | `execute` | 3,140 | 3,902 | 5,793 | 3,592 |
-    | `close_proposal` | 107 | 600 | 201 | 155 |
-    | `init_note` | 1,824 | 1,846 | 1,979 | 1,893 |
-    | `resize_note` | 1,480 | 1,523 | 1,611 | 1,520 |
-    | `merge_notes` | 143 | 323 | 278 | 238 |
+    | <Tooltip tip="Creates the treasury PDA for the admin with a threshold between 1 and 5 and sets the status to Active.">`create_treasury`</Tooltip> | 2,463 | 2,871 | 2,648 | 2,537 |
+    | <Tooltip tip="Admin only. Adds a member, rejecting duplicates and a full member list.">`add_member`</Tooltip> | 116 | 471 | 201 | 192 |
+    | <Tooltip tip="Admin only. Removes a member, as long as more members than the threshold remain.">`remove_member`</Tooltip> | 197 | 483 | 282 | 252 |
+    | <Tooltip tip="Admin only. Switches the treasury between Active and Paused. Setting the current status fails.">`set_status`</Tooltip> | 96 | 414 | 182 | 182 |
+    | <Tooltip tip="Transfers lamports from the depositor into the vault PDA. The treasury must be Active and the amount above 0.">`deposit`</Tooltip> | 1,776 | 2,144 | 3,604 | 1,965 |
+    | <Tooltip tip="A member creates a proposal PDA to pay a recipient before a deadline. Takes an optional note account and increments it when present.">`propose`</Tooltip> | 2,200 | 2,943 | 2,344 | 2,200 |
+    | <Tooltip tip="Records approvals from members passed as signing remaining accounts. Each must be a member and approve only once.">`approve`</Tooltip> | 335 | 970 | 460 | 399 |
+    | <Tooltip tip="A member executes a proposal with enough approvals before its deadline. The vault PDA signs a SOL transfer to the recipient and a CPI event is emitted.">`execute`</Tooltip> | 3,140 | 3,902 | 5,793 | 3,592 |
+    | <Tooltip tip="Closes an executed proposal and returns its rent to the proposer.">`close_proposal`</Tooltip> | 107 | 600 | 201 | 155 |
+    | <Tooltip tip="Creates a note PDA for the authority with an id and a count.">`init_note`</Tooltip> | 1,824 | 1,846 | 1,979 | 1,893 |
+    | <Tooltip tip="Reallocates a note account to a new size, paid by the authority.">`resize_note`</Tooltip> | 1,480 | 1,523 | 1,611 | 1,520 |
+    | <Tooltip tip="Moves an amount of count from one note to another. Both notes must belong to the authority.">`merge_notes`</Tooltip> | 143 | 323 | 278 | 238 |
     | **`.so` size** | 40,376 bytes | 54,832 bytes | 74,352 bytes | 45,040 bytes |
 
     ### Types lab
@@ -202,83 +214,83 @@ Pick a runtime, a program and a metric to compare frameworks side by side.
 
     | Instruction | Naclac bytemuck | Naclac wincode | Anchor v2 | Quasar |
     | --- | --- | --- | --- | --- |
-    | `touch_scalars` | 293 | 329 | 534 | 346 |
-    | `set_u64` | 299 | 446 | 542 | 358 |
-    | `check_u64` | 308 | 341 | 547 | 359 |
-    | `set_u128` | 299 | 448 | 544 | 358 |
-    | `check_u128` | 312 | 344 | 548 | 363 |
-    | `set_bool` | 302 | 447 | 544 | 360 |
-    | `check_bool` | 315 | 345 | 552 | 366 |
-    | `set_address` | 311 | 471 | 554 | 363 |
-    | `check_address` | 325 | 374 | 567 | 370 |
-    | `set_bytes` | 299 | 446 | 544 | 356 |
-    | `check_bytes` | 307 | 340 | 549 | 358 |
+    | <Tooltip tip="Baseline. Loads the scalars account and does nothing.">`touch_scalars`</Tooltip> | 293 | 329 | 534 | 346 |
+    | <Tooltip tip="Writes a u64 field.">`set_u64`</Tooltip> | 299 | 446 | 542 | 358 |
+    | <Tooltip tip="Reads the u64 field and checks it equals the argument.">`check_u64`</Tooltip> | 308 | 341 | 547 | 359 |
+    | <Tooltip tip="Writes a u128 field.">`set_u128`</Tooltip> | 299 | 448 | 544 | 358 |
+    | <Tooltip tip="Reads the u128 field and checks it equals the argument.">`check_u128`</Tooltip> | 312 | 344 | 548 | 363 |
+    | <Tooltip tip="Writes a bool field.">`set_bool`</Tooltip> | 302 | 447 | 544 | 360 |
+    | <Tooltip tip="Reads the bool field and checks it equals the argument.">`check_bool`</Tooltip> | 315 | 345 | 552 | 366 |
+    | <Tooltip tip="Writes a 32-byte address field.">`set_address`</Tooltip> | 311 | 471 | 554 | 363 |
+    | <Tooltip tip="Reads the address field and checks it equals the argument.">`check_address`</Tooltip> | 325 | 374 | 567 | 370 |
+    | <Tooltip tip="Writes an [u8; 8] byte array field.">`set_bytes`</Tooltip> | 299 | 446 | 544 | 356 |
+    | <Tooltip tip="Reads the byte array field and checks it equals the argument.">`check_bytes`</Tooltip> | 307 | 340 | 549 | 358 |
 
     #### Unit enum
 
     | Instruction | Naclac bytemuck | Naclac wincode | Anchor v2 | Quasar |
     | --- | --- | --- | --- | --- |
-    | `touch_colors` | 290 | 296 | 534 | 344 |
-    | `set_color` | 285 | 352 | 547 | 362 |
-    | `check_color` | 311 | 311 | 557 | 363 |
+    | <Tooltip tip="Baseline. Loads the colors account and does nothing.">`touch_colors`</Tooltip> | 290 | 296 | 534 | 344 |
+    | <Tooltip tip="Writes a unit enum field (Red, Green or Blue).">`set_color`</Tooltip> | 285 | 352 | 547 | 362 |
+    | <Tooltip tip="Reads the enum field and checks it equals the argument.">`check_color`</Tooltip> | 311 | 311 | 557 | 363 |
 
     #### Enum with data
 
     | Instruction | Naclac bytemuck | Naclac wincode | Anchor v2 | Quasar |
     | --- | --- | --- | --- | --- |
-    | `touch_actions` | 286 | 333 | - | - |
-    | `set_action` | 308 | 491 | - | - |
-    | `check_action` | 336 | 387 | - | - |
+    | <Tooltip tip="Baseline. Loads the actions account and does nothing.">`touch_actions`</Tooltip> | 286 | 333 | - | - |
+    | <Tooltip tip="Writes an enum with data: Pause, SetFee with a fee, or Transfer with an amount and an address.">`set_action`</Tooltip> | 308 | 491 | - | - |
+    | <Tooltip tip="Reads the enum with data and checks its variant and fields match the arguments.">`check_action`</Tooltip> | 336 | 387 | - | - |
 
     #### Option in an account
 
     | Instruction | Naclac bytemuck | Naclac wincode | Anchor v2 | Quasar |
     | --- | --- | --- | --- | --- |
-    | `touch_maybes` | 293 | 304 | - | 346 |
-    | `set_some` | 302 | 390 | - | 358 |
-    | `clear_maybe` | 300 | 362 | - | 351 |
-    | `check_some` | 302 | 324 | - | 363 |
-    | `check_none` | 298 | 307 | - | 350 |
+    | <Tooltip tip="Baseline. Loads the maybes account and does nothing.">`touch_maybes`</Tooltip> | 293 | 304 | - | 346 |
+    | <Tooltip tip="Sets an optional u64 field to Some(value).">`set_some`</Tooltip> | 302 | 390 | - | 358 |
+    | <Tooltip tip="Sets the optional field to None.">`clear_maybe`</Tooltip> | 300 | 362 | - | 351 |
+    | <Tooltip tip="Checks the optional field is Some and equals the argument.">`check_some`</Tooltip> | 302 | 324 | - | 363 |
+    | <Tooltip tip="Checks the optional field is None.">`check_none`</Tooltip> | 298 | 307 | - | 350 |
 
     #### Fixed-capacity vec
 
     | Instruction | Naclac bytemuck | Naclac wincode | Anchor v2 | Quasar |
     | --- | --- | --- | --- | --- |
-    | `touch_scores` | 293 | 363 | 532 | 346 |
-    | `push_score` | 320 | 554 | 555 | 368 |
-    | `pop_score` | 333 | 495 | 542 | 354 |
-    | `check_scores` | 309 | 407 | 558 | 369 |
+    | <Tooltip tip="Baseline. Loads the scores account and does nothing.">`touch_scores`</Tooltip> | 293 | 363 | 532 | 346 |
+    | <Tooltip tip="Pushes a u64 onto a vec with a capacity of 4. Fails when full.">`push_score`</Tooltip> | 320 | 554 | 555 | 368 |
+    | <Tooltip tip="Removes the last value from the vec. Fails when empty.">`pop_score`</Tooltip> | 333 | 495 | 542 | 354 |
+    | <Tooltip tip="Checks the vec length and its last value against the arguments.">`check_scores`</Tooltip> | 309 | 407 | 558 | 369 |
 
     #### Fixed-capacity string
 
     | Instruction | Naclac bytemuck | Naclac wincode | Anchor v2 | Quasar |
     | --- | --- | --- | --- | --- |
-    | `touch_labels` | 295 | 372 | - | 370 |
-    | `set_label` | 403 | 608 | - | 483 |
-    | `clear_label` | 321 | 581 | - | 434 |
-    | `check_label` | 329 | 515 | - | 475 |
+    | <Tooltip tip="Baseline. Loads the labels account and does nothing.">`touch_labels`</Tooltip> | 295 | 372 | - | 370 |
+    | <Tooltip tip="Validates up to 8 bytes as UTF-8 and stores them in a string with a capacity of 16.">`set_label`</Tooltip> | 403 | 608 | - | 483 |
+    | <Tooltip tip="Clears the string.">`clear_label`</Tooltip> | 321 | 581 | - | 434 |
+    | <Tooltip tip="Checks the stored string equals the given bytes.">`check_label`</Tooltip> | 329 | 515 | - | 475 |
 
     #### Events
 
     | Instruction | Naclac bytemuck | Naclac wincode | Anchor v2 | Quasar |
     | --- | --- | --- | --- | --- |
-    | `noop` | 26 | 25 | 88 | 71 |
-    | `emit_log_event` | 310 | 348 | 811 | 342 |
-    | `emit_cpi_event` | 1,147 | 1,173 | 1,989 | 1,457 |
+    | <Tooltip tip="Baseline. Takes a signer and does nothing.">`noop`</Tooltip> | 26 | 25 | 88 | 71 |
+    | <Tooltip tip="Emits an event with a u64 and an address through the program log.">`emit_log_event`</Tooltip> | 310 | 348 | 811 | 342 |
+    | <Tooltip tip="Emits the same event through a self-CPI.">`emit_cpi_event`</Tooltip> | 1,147 | 1,173 | 1,989 | 1,457 |
 
     #### Optional account
 
     | Instruction | Naclac bytemuck | Naclac wincode | Anchor v2 | Quasar |
     | --- | --- | --- | --- | --- |
-    | `bump_slot_absent` | 85 | 82 | 136 | 156 |
-    | `bump_slot_present` | 285 | 364 | 549 | 364 |
-    | `check_slot` | 287 | 289 | 543 | 357 |
+    | <Tooltip tip="bump_slot called without its optional slot account, so nothing is written.">`bump_slot_absent`</Tooltip> | 85 | 82 | 136 | 156 |
+    | <Tooltip tip="bump_slot called with the optional slot account, which adds 1 to its value.">`bump_slot_present`</Tooltip> | 285 | 364 | 549 | 364 |
+    | <Tooltip tip="Checks the slot account's value equals the argument.">`check_slot`</Tooltip> | 287 | 289 | 543 | 357 |
 
     #### Account creation and size
 
     | Instruction | Naclac bytemuck | Naclac wincode | Anchor v2 | Quasar |
     | --- | --- | --- | --- | --- |
-    | `init_scalars` | 1,820 | 1,837 | 1,883 | 1,857 |
+    | <Tooltip tip="Creates the scalars PDA for the authority, measuring the cost of account creation.">`init_scalars`</Tooltip> | 1,820 | 1,837 | 1,883 | 1,857 |
     | **`.so` size** | 50,840 bytes | 73,088 bytes | 55,712 bytes | 78,936 bytes |
   </Tab>
 </Tabs>
