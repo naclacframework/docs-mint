@@ -17,7 +17,7 @@ Results are split by runtime, because frameworks on the same runtime are the fai
 Every program, the test harness and the raw results are public. To verify that each result was tested and measured, read the source in [bench on GitHub](https://github.com/naclacframework/naclac-fw/tree/pending/bench).
 
 <Note>
-Counter, Escrow and Treasury results are final for the tool versions listed below.
+Counter, Escrow, Treasury and Types lab results are final for the tool versions listed below. The two `[u16; 4]` argument instructions of Types lab (`set_array` and `check_array`) are in `RESULTS.md` on GitHub and will be measured again once Naclac takes that argument directly.
 </Note>
 
 ## Compare at a glance
@@ -67,6 +67,93 @@ Pick a runtime, a program and a metric to compare frameworks side by side.
     | `resize_note` | 2,111 | 2,229 | 2,427 | 3,976 |
     | `merge_notes` | 612 | 875 | 1,222 | 2,575 |
     | **`.so` size** | 42,848 bytes | 55,488 bytes | 87,648 bytes | 264,880 bytes |
+
+    ### Types lab
+
+    What each field type and account feature costs. Each group has its own small account and a `touch_*` baseline that loads the account and does nothing, so subtract the baseline from a row to get the cost of the feature itself. A dash means the framework has no counterpart for that type.
+
+    #### Scalars and arrays
+
+    | Instruction | Naclac bytemuck | Naclac wincode | Naclac borsh | Anchor v1 (borsh) |
+    | --- | --- | --- | --- | --- |
+    | `touch_scalars` | 683 | 709 | 913 | 2,271 |
+    | `set_u64` | 665 | 808 | 1,290 | 3,302 |
+    | `check_u64` | 692 | 716 | 926 | 2,275 |
+    | `set_u128` | 665 | 806 | 1,292 | 3,304 |
+    | `check_u128` | 695 | 719 | 928 | 2,278 |
+    | `set_bool` | 668 | 808 | 1,287 | 3,301 |
+    | `check_bool` | 699 | 721 | 928 | 2,280 |
+    | `set_address` | 677 | 823 | 1,356 | 3,333 |
+    | `check_address` | 723 | 745 | 973 | 2,305 |
+    | `set_bytes` | 665 | 809 | 1,325 | 3,316 |
+    | `check_bytes` | 690 | 714 | 948 | 2,287 |
+
+    #### Unit enum
+
+    | Instruction | Naclac bytemuck | Naclac wincode | Naclac borsh | Anchor v1 (borsh) |
+    | --- | --- | --- | --- | --- |
+    | `touch_colors` | 655 | 690 | 729 | 2,171 |
+    | `set_color` | 657 | 739 | 862 | 2,860 |
+    | `check_color` | 679 | 702 | 776 | 2,181 |
+
+    #### Enum with data
+
+    | Instruction | Naclac bytemuck | Naclac wincode | Naclac borsh | Anchor v1 (borsh) |
+    | --- | --- | --- | --- | --- |
+    | `touch_actions` | 651 | 732 | 739 | 2,212 |
+    | `set_action` | 714 | 849 | 988 | 3,002 |
+    | `check_action` | 704 | 782 | 829 | 2,263 |
+
+    #### Option in an account
+
+    | Instruction | Naclac bytemuck | Naclac wincode | Naclac borsh | Anchor v1 (borsh) |
+    | --- | --- | --- | --- | --- |
+    | `touch_maybes` | 683 | 692 | 698 | 2,170 |
+    | `set_some` | 668 | 791 | 856 | 2,904 |
+    | `clear_maybe` | 662 | 790 | 819 | 2,870 |
+    | `check_some` | 698 | 706 | 717 | 2,178 |
+    | `check_none` | 689 | 695 | 701 | 2,171 |
+
+    #### Fixed-capacity vec
+
+    | Instruction | Naclac bytemuck | Naclac wincode | Naclac borsh | Anchor v1 (borsh) |
+    | --- | --- | --- | --- | --- |
+    | `touch_scores` | 683 | 727 | 710 | 2,172 |
+    | `push_score` | 678 | 928 | 1,017 | 3,062 |
+    | `pop_score` | 697 | 875 | 1,043 | 3,105 |
+    | `check_scores` | 703 | 776 | 794 | 2,233 |
+
+    #### Fixed-capacity string
+
+    | Instruction | Naclac bytemuck | Naclac wincode | Naclac borsh | Anchor v1 (borsh) |
+    | --- | --- | --- | --- | --- |
+    | `touch_labels` | 685 | 735 | 755 | 2,204 |
+    | `set_label` | 758 | 986 | 1,069 | 3,084 |
+    | `clear_label` | 684 | 962 | 1,083 | 3,117 |
+    | `check_label` | 726 | 883 | 1,006 | 2,418 |
+
+    #### Events
+
+    | Instruction | Naclac bytemuck | Naclac wincode | Naclac borsh | Anchor v1 (borsh) |
+    | --- | --- | --- | --- | --- |
+    | `noop` | 266 | 266 | 267 | 329 |
+    | `emit_log_event` | 552 | 590 | 629 | 633 |
+    | `emit_cpi_event` | 1,862 | 1,895 | 1,944 | 2,407 |
+
+    #### Optional account
+
+    | Instruction | Naclac bytemuck | Naclac wincode | Naclac borsh | Anchor v1 (borsh) |
+    | --- | --- | --- | --- | --- |
+    | `bump_slot_absent` | 401 | 401 | 410 | 564 |
+    | `bump_slot_present` | 647 | 691 | 795 | 2,860 |
+    | `check_slot` | 674 | 680 | 673 | 2,152 |
+
+    #### Account creation and size
+
+    | Instruction | Naclac bytemuck | Naclac wincode | Naclac borsh | Anchor v1 (borsh) |
+    | --- | --- | --- | --- | --- |
+    | `init_scalars` | 2,409 | 2,537 | 2,987 | 5,827 |
+    | **`.so` size** | 65,192 bytes | 85,376 bytes | 128,008 bytes | 313,320 bytes |
   </Tab>
   <Tab title="Pinocchio runtime">
     Naclac on the Pinocchio runtime compared with Anchor v2 and Quasar.
@@ -106,6 +193,93 @@ Pick a runtime, a program and a metric to compare frameworks side by side.
     | `resize_note` | 1,480 | 1,523 | 1,611 | 1,520 |
     | `merge_notes` | 143 | 323 | 278 | 238 |
     | **`.so` size** | 40,376 bytes | 54,832 bytes | 74,352 bytes | 45,040 bytes |
+
+    ### Types lab
+
+    What each field type and account feature costs. Each group has its own small account and a `touch_*` baseline that loads the account and does nothing, so subtract the baseline from a row to get the cost of the feature itself. A dash means the framework has no counterpart for that type.
+
+    #### Scalars and arrays
+
+    | Instruction | Naclac bytemuck | Naclac wincode | Anchor v2 | Quasar |
+    | --- | --- | --- | --- | --- |
+    | `touch_scalars` | 293 | 329 | 534 | 346 |
+    | `set_u64` | 299 | 446 | 542 | 358 |
+    | `check_u64` | 308 | 341 | 547 | 359 |
+    | `set_u128` | 299 | 448 | 544 | 358 |
+    | `check_u128` | 312 | 344 | 548 | 363 |
+    | `set_bool` | 302 | 447 | 544 | 360 |
+    | `check_bool` | 315 | 345 | 552 | 366 |
+    | `set_address` | 311 | 471 | 554 | 363 |
+    | `check_address` | 325 | 374 | 567 | 370 |
+    | `set_bytes` | 299 | 446 | 544 | 356 |
+    | `check_bytes` | 307 | 340 | 549 | 358 |
+
+    #### Unit enum
+
+    | Instruction | Naclac bytemuck | Naclac wincode | Anchor v2 | Quasar |
+    | --- | --- | --- | --- | --- |
+    | `touch_colors` | 290 | 296 | 534 | 344 |
+    | `set_color` | 285 | 352 | 547 | 362 |
+    | `check_color` | 311 | 311 | 557 | 363 |
+
+    #### Enum with data
+
+    | Instruction | Naclac bytemuck | Naclac wincode | Anchor v2 | Quasar |
+    | --- | --- | --- | --- | --- |
+    | `touch_actions` | 286 | 333 | - | - |
+    | `set_action` | 308 | 491 | - | - |
+    | `check_action` | 336 | 387 | - | - |
+
+    #### Option in an account
+
+    | Instruction | Naclac bytemuck | Naclac wincode | Anchor v2 | Quasar |
+    | --- | --- | --- | --- | --- |
+    | `touch_maybes` | 293 | 304 | - | 346 |
+    | `set_some` | 302 | 390 | - | 358 |
+    | `clear_maybe` | 300 | 362 | - | 351 |
+    | `check_some` | 302 | 324 | - | 363 |
+    | `check_none` | 298 | 307 | - | 350 |
+
+    #### Fixed-capacity vec
+
+    | Instruction | Naclac bytemuck | Naclac wincode | Anchor v2 | Quasar |
+    | --- | --- | --- | --- | --- |
+    | `touch_scores` | 293 | 363 | 532 | 346 |
+    | `push_score` | 320 | 554 | 555 | 368 |
+    | `pop_score` | 333 | 495 | 542 | 354 |
+    | `check_scores` | 309 | 407 | 558 | 369 |
+
+    #### Fixed-capacity string
+
+    | Instruction | Naclac bytemuck | Naclac wincode | Anchor v2 | Quasar |
+    | --- | --- | --- | --- | --- |
+    | `touch_labels` | 295 | 372 | - | 370 |
+    | `set_label` | 403 | 608 | - | 483 |
+    | `clear_label` | 321 | 581 | - | 434 |
+    | `check_label` | 329 | 515 | - | 475 |
+
+    #### Events
+
+    | Instruction | Naclac bytemuck | Naclac wincode | Anchor v2 | Quasar |
+    | --- | --- | --- | --- | --- |
+    | `noop` | 26 | 25 | 88 | 71 |
+    | `emit_log_event` | 310 | 348 | 811 | 342 |
+    | `emit_cpi_event` | 1,147 | 1,173 | 1,989 | 1,457 |
+
+    #### Optional account
+
+    | Instruction | Naclac bytemuck | Naclac wincode | Anchor v2 | Quasar |
+    | --- | --- | --- | --- | --- |
+    | `bump_slot_absent` | 85 | 82 | 136 | 156 |
+    | `bump_slot_present` | 285 | 364 | 549 | 364 |
+    | `check_slot` | 287 | 289 | 543 | 357 |
+
+    #### Account creation and size
+
+    | Instruction | Naclac bytemuck | Naclac wincode | Anchor v2 | Quasar |
+    | --- | --- | --- | --- | --- |
+    | `init_scalars` | 1,820 | 1,837 | 1,883 | 1,857 |
+    | **`.so` size** | 50,840 bytes | 73,088 bytes | 55,712 bytes | 78,936 bytes |
   </Tab>
 </Tabs>
 
@@ -134,14 +308,14 @@ All results on this page were measured with these versions.
 
 | Tool | Version |
 | --- | --- |
-| Naclac | 0.1.0, commit `a9348cf` of `pending` for Counter and Escrow, commit `0738ad6` for Treasury |
+| Naclac | 0.1.0, commit `a9348cf` of `pending` for Counter and Escrow, commit `0738ad6` for Treasury, commit `7df9d88` for Types lab |
 | Anchor v1 | 1.2.2 |
 | Anchor v2 | 2.0.0-rc.4, commit `abde9c2` |
 | Quasar | `master`, commit `b0de7db` |
-| Solana platform tools | v1.58 (`--arch v3` for Counter and Treasury, `--arch v2` for Escrow) |
+| Solana platform tools | v1.58 (`--arch v3` for Counter, Treasury and Types lab, `--arch v2` for Escrow) |
 
 <Note>
-Escrow is built with `--arch v2` for every framework. Anchor's SPL crates currently fail to link for SBPF v3, so the Escrow results use v2 until that is fixed. Counter and Treasury do not use SPL crates and are built with `--arch v3`.
+Escrow is built with `--arch v2` for every framework. Anchor's SPL crates currently fail to link for SBPF v3, so the Escrow results use v2 until that is fixed. Counter, Treasury and Types lab do not use SPL crates and are built with `--arch v3`.
 </Note>
 
 ## Reproduce the results
@@ -151,7 +325,7 @@ Escrow is built with `--arch v2` for every framework. Anchor's SPL crates curren
     Every program is built with the flags the naclac CLI passes, one program at a time.
 
     ```bash
-    cargo build-sbf --manifest-path <program>/Cargo.toml --tools-version v1.58 --arch <v3 for Counter and Treasury, v2 for Escrow>
+    cargo build-sbf --manifest-path <program>/Cargo.toml --tools-version v1.58 --arch <v3 for Counter, Treasury and Types lab, v2 for Escrow>
     ```
   </Step>
   <Step title="Measure compute units and size">
@@ -175,6 +349,19 @@ export const BenchChart = () => {
           close_proposal: [608, 1104, 1652, 1698], init_note: [2491, 2642, 2813, 5610], resize_note: [2111, 2229, 2427, 3976], merge_notes: [612, 875, 1222, 2575],
           size: [42848, 55488, 87648, 264880],
         },
+        "Types lab": {
+          touch_scalars: [683, 709, 913, 2271], set_u64: [665, 808, 1290, 3302], check_u64: [692, 716, 926, 2275], set_u128: [665, 806, 1292, 3304], check_u128: [695, 719, 928, 2278],
+          set_bool: [668, 808, 1287, 3301], check_bool: [699, 721, 928, 2280], set_address: [677, 823, 1356, 3333], check_address: [723, 745, 973, 2305], set_bytes: [665, 809, 1325, 3316], check_bytes: [690, 714, 948, 2287],
+          touch_colors: [655, 690, 729, 2171], set_color: [657, 739, 862, 2860], check_color: [679, 702, 776, 2181],
+          touch_actions: [651, 732, 739, 2212], set_action: [714, 849, 988, 3002], check_action: [704, 782, 829, 2263],
+          touch_maybes: [683, 692, 698, 2170], set_some: [668, 791, 856, 2904], clear_maybe: [662, 790, 819, 2870], check_some: [698, 706, 717, 2178], check_none: [689, 695, 701, 2171],
+          touch_scores: [683, 727, 710, 2172], push_score: [678, 928, 1017, 3062], pop_score: [697, 875, 1043, 3105], check_scores: [703, 776, 794, 2233],
+          touch_labels: [685, 735, 755, 2204], set_label: [758, 986, 1069, 3084], clear_label: [684, 962, 1083, 3117], check_label: [726, 883, 1006, 2418],
+          noop: [266, 266, 267, 329], emit_log_event: [552, 590, 629, 633], emit_cpi_event: [1862, 1895, 1944, 2407],
+          bump_slot_absent: [401, 401, 410, 564], bump_slot_present: [647, 691, 795, 2860], check_slot: [674, 680, 673, 2152],
+          init_scalars: [2409, 2537, 2987, 5827],
+          size: [65192, 85376, 128008, 313320],
+        },
       },
     },
     pinocchio: {
@@ -187,6 +374,19 @@ export const BenchChart = () => {
           deposit: [1776, 2144, 3604, 1965], propose: [2200, 2943, 2344, 2200], approve: [335, 970, 460, 399], execute: [3140, 3902, 5793, 3592],
           close_proposal: [107, 600, 201, 155], init_note: [1824, 1846, 1979, 1893], resize_note: [1480, 1523, 1611, 1520], merge_notes: [143, 323, 278, 238],
           size: [40376, 54832, 74352, 45040],
+        },
+        "Types lab": {
+          touch_scalars: [293, 329, 534, 346], set_u64: [299, 446, 542, 358], check_u64: [308, 341, 547, 359], set_u128: [299, 448, 544, 358], check_u128: [312, 344, 548, 363],
+          set_bool: [302, 447, 544, 360], check_bool: [315, 345, 552, 366], set_address: [311, 471, 554, 363], check_address: [325, 374, 567, 370], set_bytes: [299, 446, 544, 356], check_bytes: [307, 340, 549, 358],
+          touch_colors: [290, 296, 534, 344], set_color: [285, 352, 547, 362], check_color: [311, 311, 557, 363],
+          touch_actions: [286, 333, null, null], set_action: [308, 491, null, null], check_action: [336, 387, null, null],
+          touch_maybes: [293, 304, null, 346], set_some: [302, 390, null, 358], clear_maybe: [300, 362, null, 351], check_some: [302, 324, null, 363], check_none: [298, 307, null, 350],
+          touch_scores: [293, 363, 532, 346], push_score: [320, 554, 555, 368], pop_score: [333, 495, 542, 354], check_scores: [309, 407, 558, 369],
+          touch_labels: [295, 372, null, 370], set_label: [403, 608, null, 483], clear_label: [321, 581, null, 434], check_label: [329, 515, null, 475],
+          noop: [26, 25, 88, 71], emit_log_event: [310, 348, 811, 342], emit_cpi_event: [1147, 1173, 1989, 1457],
+          bump_slot_absent: [85, 82, 136, 156], bump_slot_present: [285, 364, 549, 364], check_slot: [287, 289, 543, 357],
+          init_scalars: [1820, 1837, 1883, 1857],
+          size: [50840, 73088, 55712, 78936],
         },
       },
     },
@@ -234,7 +434,7 @@ export const BenchChart = () => {
               <span style={{ minWidth: 0, fontWeight: isNaclac ? 600 : 400 }}>{f}</span>
               <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
                 {v === null ? (
-                  <span style={{ opacity: 0.6, fontStyle: "italic" }}>Pending</span>
+                  <span style={{ opacity: 0.6, fontStyle: "italic" }}>Not supported</span>
                 ) : (
                   <>
                     <div style={{ height: 12, borderRadius: 6, minWidth: 4, width: `${(v / max) * 70}%`, background: isNaclac ? "#DC4B82" : "rgba(127,127,127,.55)" }} />
