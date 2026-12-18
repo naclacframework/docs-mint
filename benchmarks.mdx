@@ -17,7 +17,7 @@ Results are split by runtime, because frameworks on the same runtime are the fai
 Every program, the test harness and the raw results are public. To verify that each result was tested and measured, read the source in [bench on GitHub](https://github.com/naclacframework/naclac-fw/tree/pending/bench).
 
 <Note>
-Counter, Escrow, Treasury and Types lab results are final for the tool versions listed below. The two `[u16; 4]` argument instructions of Types lab (`set_array` and `check_array`) are in `RESULTS.md` on GitHub and will be measured again once Naclac takes that argument directly.
+Counter, Escrow, Treasury and Types lab results are final for the tool versions listed below.
 </Note>
 
 ## Compare at a glance
@@ -76,23 +76,26 @@ Pick a runtime, a program and a metric to compare frameworks side by side.
 
     ### Types lab
 
-    What each field type and account feature costs. Each group has its own small account and a `touch_*` baseline that loads the account and does nothing, so subtract the baseline from a row to get the cost of the feature itself. A dash means the framework has no counterpart for that type.
+    What each field type and account feature costs. Each group has its own small account and a `touch_*` baseline that loads the account and does nothing, so subtract the baseline from a row to get the cost of the feature itself. A dash means the framework has no counterpart for that type. `touch_scalars_mut` is a diagnostic that loads the same account writable and does nothing. On Naclac's Solana bytemuck program it costs 25 compute units less than the read-only `touch_scalars`, so writes on that program read below the read-only baseline; the cause is not known yet and is described in `RESULTS.md` on GitHub.
 
     #### Scalars and arrays
 
     | Instruction | Naclac bytemuck | Naclac wincode | Naclac borsh | Anchor v1 (borsh) |
     | --- | --- | --- | --- | --- |
-    | <Tooltip tip="Baseline. Loads the scalars account and does nothing.">`touch_scalars`</Tooltip> | 683 | 709 | 913 | 2,271 |
-    | <Tooltip tip="Writes a u64 field.">`set_u64`</Tooltip> | 665 | 808 | 1,290 | 3,302 |
+    | <Tooltip tip="Baseline. Loads the scalars account and does nothing.">`touch_scalars`</Tooltip> | 681 | 707 | 911 | 2,269 |
+    | <Tooltip tip="Diagnostic. Loads the scalars account writable and does nothing.">`touch_scalars_mut`</Tooltip> | 656 | 797 | 1,273 | 3,295 |
+    | <Tooltip tip="Writes a u64 field.">`set_u64`</Tooltip> | 663 | 806 | 1,288 | 3,300 |
     | <Tooltip tip="Reads the u64 field and checks it equals the argument.">`check_u64`</Tooltip> | 692 | 716 | 926 | 2,275 |
     | <Tooltip tip="Writes a u128 field.">`set_u128`</Tooltip> | 665 | 806 | 1,292 | 3,304 |
     | <Tooltip tip="Reads the u128 field and checks it equals the argument.">`check_u128`</Tooltip> | 695 | 719 | 928 | 2,278 |
     | <Tooltip tip="Writes a bool field.">`set_bool`</Tooltip> | 668 | 808 | 1,287 | 3,301 |
-    | <Tooltip tip="Reads the bool field and checks it equals the argument.">`check_bool`</Tooltip> | 699 | 721 | 928 | 2,280 |
+    | <Tooltip tip="Reads the bool field and checks it equals the argument.">`check_bool`</Tooltip> | 697 | 719 | 926 | 2,278 |
     | <Tooltip tip="Writes a 32-byte address field.">`set_address`</Tooltip> | 677 | 823 | 1,356 | 3,333 |
     | <Tooltip tip="Reads the address field and checks it equals the argument.">`check_address`</Tooltip> | 723 | 745 | 973 | 2,305 |
     | <Tooltip tip="Writes an [u8; 8] byte array field.">`set_bytes`</Tooltip> | 665 | 809 | 1,325 | 3,316 |
-    | <Tooltip tip="Reads the byte array field and checks it equals the argument.">`check_bytes`</Tooltip> | 690 | 714 | 948 | 2,287 |
+    | <Tooltip tip="Reads the byte array field and checks it equals the argument.">`check_bytes`</Tooltip> | 694 | 718 | 952 | 2,291 |
+    | <Tooltip tip="Writes a [u16; 4] array field.">`set_array`</Tooltip> | 667 | 811 | 1,360 | 3,317 |
+    | <Tooltip tip="Reads the array field and checks it equals the argument.">`check_array`</Tooltip> | 694 | 718 | 989 | 2,289 |
 
     #### Unit enum
 
@@ -100,7 +103,7 @@ Pick a runtime, a program and a metric to compare frameworks side by side.
     | --- | --- | --- | --- | --- |
     | <Tooltip tip="Baseline. Loads the colors account and does nothing.">`touch_colors`</Tooltip> | 655 | 690 | 729 | 2,171 |
     | <Tooltip tip="Writes a unit enum field (Red, Green or Blue).">`set_color`</Tooltip> | 657 | 739 | 862 | 2,860 |
-    | <Tooltip tip="Reads the enum field and checks it equals the argument.">`check_color`</Tooltip> | 679 | 702 | 776 | 2,181 |
+    | <Tooltip tip="Reads the enum field and checks it equals the argument.">`check_color`</Tooltip> | 677 | 700 | 774 | 2,179 |
 
     #### Enum with data
 
@@ -108,7 +111,7 @@ Pick a runtime, a program and a metric to compare frameworks side by side.
     | --- | --- | --- | --- | --- |
     | <Tooltip tip="Baseline. Loads the actions account and does nothing.">`touch_actions`</Tooltip> | 651 | 732 | 739 | 2,212 |
     | <Tooltip tip="Writes an enum with data: Pause, SetFee with a fee, or Transfer with an amount and an address.">`set_action`</Tooltip> | 714 | 849 | 988 | 3,002 |
-    | <Tooltip tip="Reads the enum with data and checks its variant and fields match the arguments.">`check_action`</Tooltip> | 704 | 782 | 829 | 2,263 |
+    | <Tooltip tip="Reads the enum with data and checks its variant and fields match the arguments.">`check_action`</Tooltip> | 708 | 786 | 833 | 2,267 |
 
     #### Option in an account
 
@@ -117,8 +120,8 @@ Pick a runtime, a program and a metric to compare frameworks side by side.
     | <Tooltip tip="Baseline. Loads the maybes account and does nothing.">`touch_maybes`</Tooltip> | 683 | 692 | 698 | 2,170 |
     | <Tooltip tip="Sets an optional u64 field to Some(value).">`set_some`</Tooltip> | 668 | 791 | 856 | 2,904 |
     | <Tooltip tip="Sets the optional field to None.">`clear_maybe`</Tooltip> | 662 | 790 | 819 | 2,870 |
-    | <Tooltip tip="Checks the optional field is Some and equals the argument.">`check_some`</Tooltip> | 698 | 706 | 717 | 2,178 |
-    | <Tooltip tip="Checks the optional field is None.">`check_none`</Tooltip> | 689 | 695 | 701 | 2,171 |
+    | <Tooltip tip="Checks the optional field is Some and equals the argument.">`check_some`</Tooltip> | 696 | 704 | 715 | 2,176 |
+    | <Tooltip tip="Checks the optional field is None.">`check_none`</Tooltip> | 687 | 693 | 699 | 2,169 |
 
     #### Fixed-capacity vec
 
@@ -133,9 +136,9 @@ Pick a runtime, a program and a metric to compare frameworks side by side.
 
     | Instruction | Naclac bytemuck | Naclac wincode | Naclac borsh | Anchor v1 (borsh) |
     | --- | --- | --- | --- | --- |
-    | <Tooltip tip="Baseline. Loads the labels account and does nothing.">`touch_labels`</Tooltip> | 685 | 735 | 755 | 2,204 |
-    | <Tooltip tip="Validates up to 8 bytes as UTF-8 and stores them in a string with a capacity of 16.">`set_label`</Tooltip> | 758 | 986 | 1,069 | 3,084 |
-    | <Tooltip tip="Clears the string.">`clear_label`</Tooltip> | 684 | 962 | 1,083 | 3,117 |
+    | <Tooltip tip="Baseline. Loads the labels account and does nothing.">`touch_labels`</Tooltip> | 683 | 733 | 753 | 2,202 |
+    | <Tooltip tip="Validates up to 8 bytes as UTF-8 and stores them in a string with a capacity of 16.">`set_label`</Tooltip> | 760 | 988 | 1,071 | 3,086 |
+    | <Tooltip tip="Clears the string.">`clear_label`</Tooltip> | 682 | 960 | 1,081 | 3,115 |
     | <Tooltip tip="Checks the stored string equals the given bytes.">`check_label`</Tooltip> | 726 | 883 | 1,006 | 2,418 |
 
     #### Events
@@ -144,7 +147,7 @@ Pick a runtime, a program and a metric to compare frameworks side by side.
     | --- | --- | --- | --- | --- |
     | <Tooltip tip="Baseline. Takes a signer and does nothing.">`noop`</Tooltip> | 266 | 266 | 267 | 329 |
     | <Tooltip tip="Emits an event with a u64 and an address through the program log.">`emit_log_event`</Tooltip> | 552 | 590 | 629 | 633 |
-    | <Tooltip tip="Emits the same event through a self-CPI.">`emit_cpi_event`</Tooltip> | 1,862 | 1,895 | 1,944 | 2,407 |
+    | <Tooltip tip="Emits the same event through a self-CPI.">`emit_cpi_event`</Tooltip> | 1,866 | 1,899 | 1,948 | 2,409 |
 
     #### Optional account
 
@@ -158,8 +161,8 @@ Pick a runtime, a program and a metric to compare frameworks side by side.
 
     | Instruction | Naclac bytemuck | Naclac wincode | Naclac borsh | Anchor v1 (borsh) |
     | --- | --- | --- | --- | --- |
-    | <Tooltip tip="Creates the scalars PDA for the authority, measuring the cost of account creation.">`init_scalars`</Tooltip> | 2,409 | 2,537 | 2,987 | 5,827 |
-    | **`.so` size** | 65,192 bytes | 85,376 bytes | 128,008 bytes | 313,320 bytes |
+    | <Tooltip tip="Creates the scalars PDA for the authority, measuring the cost of account creation.">`init_scalars`</Tooltip> | 2,407 | 2,535 | 2,985 | 5,825 |
+    | **`.so` size** | 65,376 bytes | 86,320 bytes | 128,560 bytes | 313,968 bytes |
   </Tab>
   <Tab title="Pinocchio runtime">
     Naclac on the Pinocchio runtime compared with Anchor v2 and Quasar.
@@ -208,23 +211,26 @@ Pick a runtime, a program and a metric to compare frameworks side by side.
 
     ### Types lab
 
-    What each field type and account feature costs. Each group has its own small account and a `touch_*` baseline that loads the account and does nothing, so subtract the baseline from a row to get the cost of the feature itself. A dash means the framework has no counterpart for that type.
+    What each field type and account feature costs. Each group has its own small account and a `touch_*` baseline that loads the account and does nothing, so subtract the baseline from a row to get the cost of the feature itself. A dash means the framework has no counterpart for that type. `touch_scalars_mut` is a diagnostic that loads the same account writable and does nothing. On Naclac's Solana bytemuck program it costs 25 compute units less than the read-only `touch_scalars`, so writes on that program read below the read-only baseline; the cause is not known yet and is described in `RESULTS.md` on GitHub.
 
     #### Scalars and arrays
 
     | Instruction | Naclac bytemuck | Naclac wincode | Anchor v2 | Quasar |
     | --- | --- | --- | --- | --- |
-    | <Tooltip tip="Baseline. Loads the scalars account and does nothing.">`touch_scalars`</Tooltip> | 293 | 329 | 534 | 346 |
-    | <Tooltip tip="Writes a u64 field.">`set_u64`</Tooltip> | 299 | 446 | 542 | 358 |
-    | <Tooltip tip="Reads the u64 field and checks it equals the argument.">`check_u64`</Tooltip> | 308 | 341 | 547 | 359 |
+    | <Tooltip tip="Baseline. Loads the scalars account and does nothing.">`touch_scalars`</Tooltip> | 291 | 327 | 532 | 346 |
+    | <Tooltip tip="Diagnostic. Loads the scalars account writable and does nothing.">`touch_scalars_mut`</Tooltip> | 292 | 409 | 531 | 345 |
+    | <Tooltip tip="Writes a u64 field.">`set_u64`</Tooltip> | 297 | 445 | 544 | 358 |
+    | <Tooltip tip="Reads the u64 field and checks it equals the argument.">`check_u64`</Tooltip> | 307 | 341 | 547 | 359 |
     | <Tooltip tip="Writes a u128 field.">`set_u128`</Tooltip> | 299 | 448 | 544 | 358 |
-    | <Tooltip tip="Reads the u128 field and checks it equals the argument.">`check_u128`</Tooltip> | 312 | 344 | 548 | 363 |
-    | <Tooltip tip="Writes a bool field.">`set_bool`</Tooltip> | 302 | 447 | 544 | 360 |
-    | <Tooltip tip="Reads the bool field and checks it equals the argument.">`check_bool`</Tooltip> | 315 | 345 | 552 | 366 |
-    | <Tooltip tip="Writes a 32-byte address field.">`set_address`</Tooltip> | 311 | 471 | 554 | 363 |
+    | <Tooltip tip="Reads the u128 field and checks it equals the argument.">`check_u128`</Tooltip> | 311 | 343 | 548 | 364 |
+    | <Tooltip tip="Writes a bool field.">`set_bool`</Tooltip> | 302 | 446 | 544 | 361 |
+    | <Tooltip tip="Reads the bool field and checks it equals the argument.">`check_bool`</Tooltip> | 313 | 344 | 550 | 366 |
+    | <Tooltip tip="Writes a 32-byte address field.">`set_address`</Tooltip> | 311 | 472 | 554 | 363 |
     | <Tooltip tip="Reads the address field and checks it equals the argument.">`check_address`</Tooltip> | 325 | 374 | 567 | 370 |
-    | <Tooltip tip="Writes an [u8; 8] byte array field.">`set_bytes`</Tooltip> | 299 | 446 | 544 | 356 |
-    | <Tooltip tip="Reads the byte array field and checks it equals the argument.">`check_bytes`</Tooltip> | 307 | 340 | 549 | 358 |
+    | <Tooltip tip="Writes an [u8; 8] byte array field.">`set_bytes`</Tooltip> | 299 | 447 | 542 | 356 |
+    | <Tooltip tip="Reads the byte array field and checks it equals the argument.">`check_bytes`</Tooltip> | 310 | 344 | 551 | 358 |
+    | <Tooltip tip="Writes a [u16; 4] array field.">`set_array`</Tooltip> | 301 | 449 | 544 | - |
+    | <Tooltip tip="Reads the array field and checks it equals the argument.">`check_array`</Tooltip> | 310 | 345 | 566 | - |
 
     #### Unit enum
 
@@ -232,15 +238,15 @@ Pick a runtime, a program and a metric to compare frameworks side by side.
     | --- | --- | --- | --- | --- |
     | <Tooltip tip="Baseline. Loads the colors account and does nothing.">`touch_colors`</Tooltip> | 290 | 296 | 534 | 344 |
     | <Tooltip tip="Writes a unit enum field (Red, Green or Blue).">`set_color`</Tooltip> | 285 | 352 | 547 | 362 |
-    | <Tooltip tip="Reads the enum field and checks it equals the argument.">`check_color`</Tooltip> | 311 | 311 | 557 | 363 |
+    | <Tooltip tip="Reads the enum field and checks it equals the argument.">`check_color`</Tooltip> | 309 | 309 | 555 | 363 |
 
     #### Enum with data
 
     | Instruction | Naclac bytemuck | Naclac wincode | Anchor v2 | Quasar |
     | --- | --- | --- | --- | --- |
     | <Tooltip tip="Baseline. Loads the actions account and does nothing.">`touch_actions`</Tooltip> | 286 | 333 | - | - |
-    | <Tooltip tip="Writes an enum with data: Pause, SetFee with a fee, or Transfer with an amount and an address.">`set_action`</Tooltip> | 308 | 491 | - | - |
-    | <Tooltip tip="Reads the enum with data and checks its variant and fields match the arguments.">`check_action`</Tooltip> | 336 | 387 | - | - |
+    | <Tooltip tip="Writes an enum with data: Pause, SetFee with a fee, or Transfer with an amount and an address.">`set_action`</Tooltip> | 308 | 495 | - | - |
+    | <Tooltip tip="Reads the enum with data and checks its variant and fields match the arguments.">`check_action`</Tooltip> | 340 | 391 | - | - |
 
     #### Option in an account
 
@@ -249,49 +255,49 @@ Pick a runtime, a program and a metric to compare frameworks side by side.
     | <Tooltip tip="Baseline. Loads the maybes account and does nothing.">`touch_maybes`</Tooltip> | 293 | 304 | - | 346 |
     | <Tooltip tip="Sets an optional u64 field to Some(value).">`set_some`</Tooltip> | 302 | 390 | - | 358 |
     | <Tooltip tip="Sets the optional field to None.">`clear_maybe`</Tooltip> | 300 | 362 | - | 351 |
-    | <Tooltip tip="Checks the optional field is Some and equals the argument.">`check_some`</Tooltip> | 302 | 324 | - | 363 |
-    | <Tooltip tip="Checks the optional field is None.">`check_none`</Tooltip> | 298 | 307 | - | 350 |
+    | <Tooltip tip="Checks the optional field is Some and equals the argument.">`check_some`</Tooltip> | 300 | 321 | - | 363 |
+    | <Tooltip tip="Checks the optional field is None.">`check_none`</Tooltip> | 296 | 305 | - | 350 |
 
     #### Fixed-capacity vec
 
     | Instruction | Naclac bytemuck | Naclac wincode | Anchor v2 | Quasar |
     | --- | --- | --- | --- | --- |
-    | <Tooltip tip="Baseline. Loads the scores account and does nothing.">`touch_scores`</Tooltip> | 293 | 363 | 532 | 346 |
-    | <Tooltip tip="Pushes a u64 onto a vec with a capacity of 4. Fails when full.">`push_score`</Tooltip> | 320 | 554 | 555 | 368 |
-    | <Tooltip tip="Removes the last value from the vec. Fails when empty.">`pop_score`</Tooltip> | 333 | 495 | 542 | 354 |
-    | <Tooltip tip="Checks the vec length and its last value against the arguments.">`check_scores`</Tooltip> | 309 | 407 | 558 | 369 |
+    | <Tooltip tip="Baseline. Loads the scores account and does nothing.">`touch_scores`</Tooltip> | 293 | 363 | 532 | 347 |
+    | <Tooltip tip="Pushes a u64 onto a vec with a capacity of 4. Fails when full.">`push_score`</Tooltip> | 320 | 553 | 555 | 368 |
+    | <Tooltip tip="Removes the last value from the vec. Fails when empty.">`pop_score`</Tooltip> | 333 | 494 | 542 | 354 |
+    | <Tooltip tip="Checks the vec length and its last value against the arguments.">`check_scores`</Tooltip> | 309 | 406 | 558 | 369 |
 
     #### Fixed-capacity string
 
     | Instruction | Naclac bytemuck | Naclac wincode | Anchor v2 | Quasar |
     | --- | --- | --- | --- | --- |
-    | <Tooltip tip="Baseline. Loads the labels account and does nothing.">`touch_labels`</Tooltip> | 295 | 372 | - | 370 |
-    | <Tooltip tip="Validates up to 8 bytes as UTF-8 and stores them in a string with a capacity of 16.">`set_label`</Tooltip> | 403 | 608 | - | 483 |
-    | <Tooltip tip="Clears the string.">`clear_label`</Tooltip> | 321 | 581 | - | 434 |
-    | <Tooltip tip="Checks the stored string equals the given bytes.">`check_label`</Tooltip> | 329 | 515 | - | 475 |
+    | <Tooltip tip="Baseline. Loads the labels account and does nothing.">`touch_labels`</Tooltip> | 293 | 369 | - | 370 |
+    | <Tooltip tip="Validates up to 8 bytes as UTF-8 and stores them in a string with a capacity of 16.">`set_label`</Tooltip> | 405 | 609 | - | 483 |
+    | <Tooltip tip="Clears the string.">`clear_label`</Tooltip> | 319 | 579 | - | 434 |
+    | <Tooltip tip="Checks the stored string equals the given bytes.">`check_label`</Tooltip> | 329 | 514 | - | 475 |
 
     #### Events
 
     | Instruction | Naclac bytemuck | Naclac wincode | Anchor v2 | Quasar |
     | --- | --- | --- | --- | --- |
     | <Tooltip tip="Baseline. Takes a signer and does nothing.">`noop`</Tooltip> | 26 | 25 | 88 | 71 |
-    | <Tooltip tip="Emits an event with a u64 and an address through the program log.">`emit_log_event`</Tooltip> | 310 | 348 | 811 | 342 |
-    | <Tooltip tip="Emits the same event through a self-CPI.">`emit_cpi_event`</Tooltip> | 1,147 | 1,173 | 1,989 | 1,457 |
+    | <Tooltip tip="Emits an event with a u64 and an address through the program log.">`emit_log_event`</Tooltip> | 310 | 348 | 813 | 342 |
+    | <Tooltip tip="Emits the same event through a self-CPI.">`emit_cpi_event`</Tooltip> | 1,151 | 1,177 | 1,993 | 1,457 |
 
     #### Optional account
 
     | Instruction | Naclac bytemuck | Naclac wincode | Anchor v2 | Quasar |
     | --- | --- | --- | --- | --- |
     | <Tooltip tip="bump_slot called without its optional slot account, so nothing is written.">`bump_slot_absent`</Tooltip> | 85 | 82 | 136 | 156 |
-    | <Tooltip tip="bump_slot called with the optional slot account, which adds 1 to its value.">`bump_slot_present`</Tooltip> | 285 | 364 | 549 | 364 |
-    | <Tooltip tip="Checks the slot account's value equals the argument.">`check_slot`</Tooltip> | 287 | 289 | 543 | 357 |
+    | <Tooltip tip="bump_slot called with the optional slot account, which adds 1 to its value.">`bump_slot_present`</Tooltip> | 285 | 362 | 549 | 364 |
+    | <Tooltip tip="Checks the slot account's value equals the argument.">`check_slot`</Tooltip> | 287 | 289 | 545 | 357 |
 
     #### Account creation and size
 
     | Instruction | Naclac bytemuck | Naclac wincode | Anchor v2 | Quasar |
     | --- | --- | --- | --- | --- |
-    | <Tooltip tip="Creates the scalars PDA for the authority, measuring the cost of account creation.">`init_scalars`</Tooltip> | 1,820 | 1,837 | 1,883 | 1,857 |
-    | **`.so` size** | 50,840 bytes | 73,088 bytes | 55,712 bytes | 78,936 bytes |
+    | <Tooltip tip="Creates the scalars PDA for the authority, measuring the cost of account creation.">`init_scalars`</Tooltip> | 1,818 | 1,835 | 1,881 | 1,857 |
+    | **`.so` size** | 50,968 bytes | 73,880 bytes | 56,600 bytes | 80,304 bytes |
   </Tab>
 </Tabs>
 
@@ -320,7 +326,7 @@ All results on this page were measured with these versions.
 
 | Tool | Version |
 | --- | --- |
-| Naclac | 0.1.0, commit `a9348cf` of `pending` for Counter and Escrow, commit `0738ad6` for Treasury, commit `7df9d88` for Types lab |
+| Naclac | 0.1.0, commit `a9348cf` of `pending` for Counter and Escrow, commit `0738ad6` for Treasury, commit `5961535` for Types lab |
 | Anchor v1 | 1.2.2 |
 | Anchor v2 | 2.0.0-rc.4, commit `abde9c2` |
 | Quasar | `master`, commit `b0de7db` |
@@ -344,7 +350,7 @@ Escrow is built with `--arch v2` for every framework. Anchor's SPL crates curren
     A single litesvm harness loads every built `.so`, checks that it behaves exactly like the others, then records the CU of each instruction and the stripped `.so` size in bytes. Sizes in KB are the byte count divided by 1024.
   </Step>
   <Step title="Run it yourself">
-    The programs, the harness, the exact commands and the raw results are in [bench on GitHub](https://github.com/naclacframework/naclac-fw/tree/pending/bench). Each program has its own folder. Start with `RESULTS.md` in it, and read `SPEC.md` to see exactly what every implementation does.
+    The programs, the harness, the exact commands and the raw results are in [bench on GitHub](https://github.com/naclacframework/naclac-fw/tree/pending/bench). Each program has its own folder. Start with `RESULTS.md` in it.
   </Step>
 </Steps>
 
@@ -362,17 +368,17 @@ export const BenchChart = () => {
           size: [42848, 55488, 87648, 264880],
         },
         "Types lab": {
-          touch_scalars: [683, 709, 913, 2271], set_u64: [665, 808, 1290, 3302], check_u64: [692, 716, 926, 2275], set_u128: [665, 806, 1292, 3304], check_u128: [695, 719, 928, 2278],
-          set_bool: [668, 808, 1287, 3301], check_bool: [699, 721, 928, 2280], set_address: [677, 823, 1356, 3333], check_address: [723, 745, 973, 2305], set_bytes: [665, 809, 1325, 3316], check_bytes: [690, 714, 948, 2287],
-          touch_colors: [655, 690, 729, 2171], set_color: [657, 739, 862, 2860], check_color: [679, 702, 776, 2181],
-          touch_actions: [651, 732, 739, 2212], set_action: [714, 849, 988, 3002], check_action: [704, 782, 829, 2263],
-          touch_maybes: [683, 692, 698, 2170], set_some: [668, 791, 856, 2904], clear_maybe: [662, 790, 819, 2870], check_some: [698, 706, 717, 2178], check_none: [689, 695, 701, 2171],
+          touch_scalars: [681, 707, 911, 2269], touch_scalars_mut: [656, 797, 1273, 3295], set_u64: [663, 806, 1288, 3300], check_u64: [692, 716, 926, 2275], set_u128: [665, 806, 1292, 3304], check_u128: [695, 719, 928, 2278],
+          set_bool: [668, 808, 1287, 3301], check_bool: [697, 719, 926, 2278], set_address: [677, 823, 1356, 3333], check_address: [723, 745, 973, 2305], set_bytes: [665, 809, 1325, 3316], check_bytes: [694, 718, 952, 2291], set_array: [667, 811, 1360, 3317], check_array: [694, 718, 989, 2289],
+          touch_colors: [655, 690, 729, 2171], set_color: [657, 739, 862, 2860], check_color: [677, 700, 774, 2179],
+          touch_actions: [651, 732, 739, 2212], set_action: [714, 849, 988, 3002], check_action: [708, 786, 833, 2267],
+          touch_maybes: [683, 692, 698, 2170], set_some: [668, 791, 856, 2904], clear_maybe: [662, 790, 819, 2870], check_some: [696, 704, 715, 2176], check_none: [687, 693, 699, 2169],
           touch_scores: [683, 727, 710, 2172], push_score: [678, 928, 1017, 3062], pop_score: [697, 875, 1043, 3105], check_scores: [703, 776, 794, 2233],
-          touch_labels: [685, 735, 755, 2204], set_label: [758, 986, 1069, 3084], clear_label: [684, 962, 1083, 3117], check_label: [726, 883, 1006, 2418],
-          noop: [266, 266, 267, 329], emit_log_event: [552, 590, 629, 633], emit_cpi_event: [1862, 1895, 1944, 2407],
+          touch_labels: [683, 733, 753, 2202], set_label: [760, 988, 1071, 3086], clear_label: [682, 960, 1081, 3115], check_label: [726, 883, 1006, 2418],
+          noop: [266, 266, 267, 329], emit_log_event: [552, 590, 629, 633], emit_cpi_event: [1866, 1899, 1948, 2409],
           bump_slot_absent: [401, 401, 410, 564], bump_slot_present: [647, 691, 795, 2860], check_slot: [674, 680, 673, 2152],
-          init_scalars: [2409, 2537, 2987, 5827],
-          size: [65192, 85376, 128008, 313320],
+          init_scalars: [2407, 2535, 2985, 5825],
+          size: [65376, 86320, 128560, 313968],
         },
       },
     },
@@ -388,17 +394,17 @@ export const BenchChart = () => {
           size: [40376, 54832, 74352, 45040],
         },
         "Types lab": {
-          touch_scalars: [293, 329, 534, 346], set_u64: [299, 446, 542, 358], check_u64: [308, 341, 547, 359], set_u128: [299, 448, 544, 358], check_u128: [312, 344, 548, 363],
-          set_bool: [302, 447, 544, 360], check_bool: [315, 345, 552, 366], set_address: [311, 471, 554, 363], check_address: [325, 374, 567, 370], set_bytes: [299, 446, 544, 356], check_bytes: [307, 340, 549, 358],
-          touch_colors: [290, 296, 534, 344], set_color: [285, 352, 547, 362], check_color: [311, 311, 557, 363],
-          touch_actions: [286, 333, null, null], set_action: [308, 491, null, null], check_action: [336, 387, null, null],
-          touch_maybes: [293, 304, null, 346], set_some: [302, 390, null, 358], clear_maybe: [300, 362, null, 351], check_some: [302, 324, null, 363], check_none: [298, 307, null, 350],
-          touch_scores: [293, 363, 532, 346], push_score: [320, 554, 555, 368], pop_score: [333, 495, 542, 354], check_scores: [309, 407, 558, 369],
-          touch_labels: [295, 372, null, 370], set_label: [403, 608, null, 483], clear_label: [321, 581, null, 434], check_label: [329, 515, null, 475],
-          noop: [26, 25, 88, 71], emit_log_event: [310, 348, 811, 342], emit_cpi_event: [1147, 1173, 1989, 1457],
-          bump_slot_absent: [85, 82, 136, 156], bump_slot_present: [285, 364, 549, 364], check_slot: [287, 289, 543, 357],
-          init_scalars: [1820, 1837, 1883, 1857],
-          size: [50840, 73088, 55712, 78936],
+          touch_scalars: [291, 327, 532, 346], touch_scalars_mut: [292, 409, 531, 345], set_u64: [297, 445, 544, 358], check_u64: [307, 341, 547, 359], set_u128: [299, 448, 544, 358], check_u128: [311, 343, 548, 364],
+          set_bool: [302, 446, 544, 361], check_bool: [313, 344, 550, 366], set_address: [311, 472, 554, 363], check_address: [325, 374, 567, 370], set_bytes: [299, 447, 542, 356], check_bytes: [310, 344, 551, 358], set_array: [301, 449, 544, null], check_array: [310, 345, 566, null],
+          touch_colors: [290, 296, 534, 344], set_color: [285, 352, 547, 362], check_color: [309, 309, 555, 363],
+          touch_actions: [286, 333, null, null], set_action: [308, 495, null, null], check_action: [340, 391, null, null],
+          touch_maybes: [293, 304, null, 346], set_some: [302, 390, null, 358], clear_maybe: [300, 362, null, 351], check_some: [300, 321, null, 363], check_none: [296, 305, null, 350],
+          touch_scores: [293, 363, 532, 347], push_score: [320, 553, 555, 368], pop_score: [333, 494, 542, 354], check_scores: [309, 406, 558, 369],
+          touch_labels: [293, 369, null, 370], set_label: [405, 609, null, 483], clear_label: [319, 579, null, 434], check_label: [329, 514, null, 475],
+          noop: [26, 25, 88, 71], emit_log_event: [310, 348, 813, 342], emit_cpi_event: [1151, 1177, 1993, 1457],
+          bump_slot_absent: [85, 82, 136, 156], bump_slot_present: [285, 362, 549, 364], check_slot: [287, 289, 545, 357],
+          init_scalars: [1818, 1835, 1881, 1857],
+          size: [50968, 73880, 56600, 80304],
         },
       },
     },
