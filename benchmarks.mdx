@@ -50,9 +50,9 @@ Pick a runtime, a program and a metric to compare frameworks side by side.
     | Instruction | Naclac bytemuck | Naclac wincode | Naclac borsh | Anchor v1 (borsh) |
     | --- | --- | --- | --- | --- |
     | <Tooltip tip="Creates the escrow PDA with the offer (mints and amounts), then transfers amount A from the maker into the vault.">`make`</Tooltip> | 5,509 | 6,090 | 6,318 | 11,064 |
-    | <Tooltip tip="The taker pays amount B to the maker. The escrow PDA signs to send amount A from the vault to the taker, then the vault and escrow are closed to the maker.">`take`</Tooltip> | 7,840 | 8,600 | 8,822 | 15,791 |
-    | <Tooltip tip="The escrow PDA signs to return amount A from the vault to the maker, then the vault and escrow are closed to the maker.">`cancel`</Tooltip> | 5,322 | 5,842 | 6,084 | 9,844 |
-    | **`.so` size** | 30,472 bytes | 39,128 bytes | 61,560 bytes | 213,448 bytes |
+    | <Tooltip tip="The taker pays amount B to the maker. The escrow PDA signs to send amount A from the vault to the taker, then the vault and escrow are closed to the maker.">`take`</Tooltip> | 7,821 | 8,581 | 8,805 | 15,767 |
+    | <Tooltip tip="The escrow PDA signs to return amount A from the vault to the maker, then the vault and escrow are closed to the maker.">`cancel`</Tooltip> | 5,301 | 5,823 | 6,065 | 9,844 |
+    | **`.so` size** | 30,416 bytes | 39,104 bytes | 61,552 bytes | 213,448 bytes |
 
     ### Treasury
 
@@ -64,82 +64,82 @@ Pick a runtime, a program and a metric to compare frameworks side by side.
     | <Tooltip tip="Admin only. Adds a member, rejecting duplicates and a full member list.">`add_member`</Tooltip> | 477 | 835 | 1,193 | 1,943 |
     | <Tooltip tip="Admin only. Removes a member, as long as more members than the threshold remain.">`remove_member`</Tooltip> | 561 | 868 | 1,619 | 2,290 |
     | <Tooltip tip="Admin only. Switches the treasury between Active and Paused. Setting the current status fails.">`set_status`</Tooltip> | 451 | 801 | 1,393 | 2,077 |
-    | <Tooltip tip="Transfers lamports from the depositor into the vault PDA. The treasury must be Active and the amount above 0.">`deposit`</Tooltip> | 2,463 | 2,859 | 3,415 | 5,902 |
+    | <Tooltip tip="Transfers lamports from the depositor into the vault PDA. The treasury must be Active and the amount above 0.">`deposit`</Tooltip> | 2,450 | 2,845 | 3,398 | 5,902 |
     | <Tooltip tip="A member creates a proposal PDA to pay a recipient before a deadline. Takes an optional note account and increments it when present.">`propose`</Tooltip> | 3,012 | 3,791 | 4,716 | 8,233 |
     | <Tooltip tip="Records approvals from members passed as signing remaining accounts. Each must be a member and approve only once.">`approve`</Tooltip> | 878 | 1,587 | 2,330 | 3,007 |
-    | <Tooltip tip="A member executes a proposal with enough approvals before its deadline. The vault PDA signs a SOL transfer to the recipient and a CPI event is emitted.">`execute`</Tooltip> | 4,585 | 5,394 | 6,600 | 10,512 |
+    | <Tooltip tip="A member executes a proposal with enough approvals before its deadline. The vault PDA signs a SOL transfer to the recipient and a CPI event is emitted.">`execute`</Tooltip> | 4,571 | 5,380 | 6,586 | 10,512 |
     | <Tooltip tip="Closes an executed proposal and returns its rent to the proposer.">`close_proposal`</Tooltip> | 608 | 1,104 | 1,652 | 1,698 |
     | <Tooltip tip="Creates a note PDA for the authority with an id and a count.">`init_note`</Tooltip> | 2,491 | 2,642 | 2,813 | 5,610 |
     | <Tooltip tip="Reallocates a note account to a new size, paid by the authority.">`resize_note`</Tooltip> | 2,111 | 2,229 | 2,427 | 3,976 |
     | <Tooltip tip="Moves an amount of count from one note to another. Both notes must belong to the authority.">`merge_notes`</Tooltip> | 612 | 875 | 1,222 | 2,575 |
-    | **`.so` size** | 42,848 bytes | 55,488 bytes | 87,648 bytes | 264,880 bytes |
+    | **`.so` size** | 42,840 bytes | 55,472 bytes | 87,624 bytes | 264,880 bytes |
 
     ### Types lab
 
-    What each field type and account feature costs. Each group has its own small account and a `touch_*` baseline that loads the account and does nothing, so subtract the baseline from a row to get the cost of the feature itself. A dash means the framework has no counterpart for that type. `touch_scalars_mut` is a diagnostic that loads the same account writable and does nothing. On Naclac's Solana bytemuck program it costs 25 compute units less than the read-only `touch_scalars`, so writes on that program read below the read-only baseline; the cause is not known yet and is described in `RESULTS.md` on GitHub.
+    What each field type and account feature costs. Each group has its own small account and a `touch_*` baseline that loads the account and does nothing, so subtract the baseline from a row to get the cost of the feature itself. A dash means the framework has no counterpart for that type. `touch_scalars_mut` is a diagnostic that loads the same account writable and does nothing.
 
     #### Scalars and arrays
 
     | Instruction | Naclac bytemuck | Naclac wincode | Naclac borsh | Anchor v1 (borsh) |
     | --- | --- | --- | --- | --- |
-    | <Tooltip tip="Baseline. Loads the scalars account and does nothing.">`touch_scalars`</Tooltip> | 681 | 707 | 911 | 2,269 |
+    | <Tooltip tip="Baseline. Loads the scalars account and does nothing.">`touch_scalars`</Tooltip> | 655 | 707 | 911 | 2,269 |
     | <Tooltip tip="Diagnostic. Loads the scalars account writable and does nothing.">`touch_scalars_mut`</Tooltip> | 656 | 797 | 1,273 | 3,295 |
     | <Tooltip tip="Writes a u64 field.">`set_u64`</Tooltip> | 663 | 806 | 1,288 | 3,300 |
-    | <Tooltip tip="Reads the u64 field and checks it equals the argument.">`check_u64`</Tooltip> | 692 | 716 | 926 | 2,275 |
+    | <Tooltip tip="Reads the u64 field and checks it equals the argument.">`check_u64`</Tooltip> | 666 | 716 | 926 | 2,275 |
     | <Tooltip tip="Writes a u128 field.">`set_u128`</Tooltip> | 665 | 806 | 1,292 | 3,304 |
-    | <Tooltip tip="Reads the u128 field and checks it equals the argument.">`check_u128`</Tooltip> | 695 | 719 | 928 | 2,278 |
+    | <Tooltip tip="Reads the u128 field and checks it equals the argument.">`check_u128`</Tooltip> | 669 | 719 | 928 | 2,278 |
     | <Tooltip tip="Writes a bool field.">`set_bool`</Tooltip> | 668 | 808 | 1,287 | 3,301 |
-    | <Tooltip tip="Reads the bool field and checks it equals the argument.">`check_bool`</Tooltip> | 697 | 719 | 926 | 2,278 |
+    | <Tooltip tip="Reads the bool field and checks it equals the argument.">`check_bool`</Tooltip> | 671 | 719 | 926 | 2,278 |
     | <Tooltip tip="Writes a 32-byte address field.">`set_address`</Tooltip> | 677 | 823 | 1,356 | 3,333 |
-    | <Tooltip tip="Reads the address field and checks it equals the argument.">`check_address`</Tooltip> | 723 | 745 | 973 | 2,305 |
+    | <Tooltip tip="Reads the address field and checks it equals the argument.">`check_address`</Tooltip> | 697 | 745 | 973 | 2,305 |
     | <Tooltip tip="Writes an [u8; 8] byte array field.">`set_bytes`</Tooltip> | 665 | 809 | 1,325 | 3,316 |
-    | <Tooltip tip="Reads the byte array field and checks it equals the argument.">`check_bytes`</Tooltip> | 694 | 718 | 952 | 2,291 |
+    | <Tooltip tip="Reads the byte array field and checks it equals the argument.">`check_bytes`</Tooltip> | 668 | 718 | 952 | 2,291 |
     | <Tooltip tip="Writes a [u16; 4] array field.">`set_array`</Tooltip> | 667 | 811 | 1,360 | 3,317 |
-    | <Tooltip tip="Reads the array field and checks it equals the argument.">`check_array`</Tooltip> | 694 | 718 | 989 | 2,289 |
+    | <Tooltip tip="Reads the array field and checks it equals the argument.">`check_array`</Tooltip> | 668 | 718 | 989 | 2,289 |
 
     #### Unit enum
 
     | Instruction | Naclac bytemuck | Naclac wincode | Naclac borsh | Anchor v1 (borsh) |
     | --- | --- | --- | --- | --- |
-    | <Tooltip tip="Baseline. Loads the colors account and does nothing.">`touch_colors`</Tooltip> | 655 | 690 | 729 | 2,171 |
+    | <Tooltip tip="Baseline. Loads the colors account and does nothing.">`touch_colors`</Tooltip> | 655 | 664 | 729 | 2,171 |
     | <Tooltip tip="Writes a unit enum field (Red, Green or Blue).">`set_color`</Tooltip> | 657 | 739 | 862 | 2,860 |
-    | <Tooltip tip="Reads the enum field and checks it equals the argument.">`check_color`</Tooltip> | 677 | 700 | 774 | 2,179 |
+    | <Tooltip tip="Reads the enum field and checks it equals the argument.">`check_color`</Tooltip> | 677 | 674 | 774 | 2,179 |
 
     #### Enum with data
 
     | Instruction | Naclac bytemuck | Naclac wincode | Naclac borsh | Anchor v1 (borsh) |
     | --- | --- | --- | --- | --- |
     | <Tooltip tip="Baseline. Loads the actions account and does nothing.">`touch_actions`</Tooltip> | 651 | 732 | 739 | 2,212 |
-    | <Tooltip tip="Writes an enum with data: Pause, SetFee with a fee, or Transfer with an amount and an address.">`set_action`</Tooltip> | 714 | 849 | 988 | 3,002 |
+    | <Tooltip tip="Writes an enum with data: Pause, SetFee with a fee, or Transfer with an amount and an address.">`set_action`</Tooltip> | 687 | 837 | 977 | 3,002 |
     | <Tooltip tip="Reads the enum with data and checks its variant and fields match the arguments.">`check_action`</Tooltip> | 708 | 786 | 833 | 2,267 |
 
     #### Option in an account
 
     | Instruction | Naclac bytemuck | Naclac wincode | Naclac borsh | Anchor v1 (borsh) |
     | --- | --- | --- | --- | --- |
-    | <Tooltip tip="Baseline. Loads the maybes account and does nothing.">`touch_maybes`</Tooltip> | 683 | 692 | 698 | 2,170 |
+    | <Tooltip tip="Baseline. Loads the maybes account and does nothing.">`touch_maybes`</Tooltip> | 657 | 692 | 698 | 2,170 |
     | <Tooltip tip="Sets an optional u64 field to Some(value).">`set_some`</Tooltip> | 668 | 791 | 856 | 2,904 |
     | <Tooltip tip="Sets the optional field to None.">`clear_maybe`</Tooltip> | 662 | 790 | 819 | 2,870 |
-    | <Tooltip tip="Checks the optional field is Some and equals the argument.">`check_some`</Tooltip> | 696 | 704 | 715 | 2,176 |
-    | <Tooltip tip="Checks the optional field is None.">`check_none`</Tooltip> | 687 | 693 | 699 | 2,169 |
+    | <Tooltip tip="Checks the optional field is Some and equals the argument.">`check_some`</Tooltip> | 670 | 704 | 715 | 2,176 |
+    | <Tooltip tip="Checks the optional field is None.">`check_none`</Tooltip> | 661 | 693 | 699 | 2,169 |
 
     #### Fixed-capacity vec
 
     | Instruction | Naclac bytemuck | Naclac wincode | Naclac borsh | Anchor v1 (borsh) |
     | --- | --- | --- | --- | --- |
-    | <Tooltip tip="Baseline. Loads the scores account and does nothing.">`touch_scores`</Tooltip> | 683 | 727 | 710 | 2,172 |
+    | <Tooltip tip="Baseline. Loads the scores account and does nothing.">`touch_scores`</Tooltip> | 657 | 727 | 710 | 2,172 |
     | <Tooltip tip="Pushes a u64 onto a vec with a capacity of 4. Fails when full.">`push_score`</Tooltip> | 678 | 928 | 1,017 | 3,062 |
     | <Tooltip tip="Removes the last value from the vec. Fails when empty.">`pop_score`</Tooltip> | 697 | 875 | 1,043 | 3,105 |
-    | <Tooltip tip="Checks the vec length and its last value against the arguments.">`check_scores`</Tooltip> | 703 | 776 | 794 | 2,233 |
+    | <Tooltip tip="Checks the vec length and its last value against the arguments.">`check_scores`</Tooltip> | 677 | 776 | 794 | 2,233 |
 
     #### Fixed-capacity string
 
     | Instruction | Naclac bytemuck | Naclac wincode | Naclac borsh | Anchor v1 (borsh) |
     | --- | --- | --- | --- | --- |
-    | <Tooltip tip="Baseline. Loads the labels account and does nothing.">`touch_labels`</Tooltip> | 683 | 733 | 753 | 2,202 |
+    | <Tooltip tip="Baseline. Loads the labels account and does nothing.">`touch_labels`</Tooltip> | 657 | 733 | 753 | 2,202 |
     | <Tooltip tip="Validates up to 8 bytes as UTF-8 and stores them in a string with a capacity of 16.">`set_label`</Tooltip> | 760 | 988 | 1,071 | 3,086 |
     | <Tooltip tip="Clears the string.">`clear_label`</Tooltip> | 682 | 960 | 1,081 | 3,115 |
-    | <Tooltip tip="Checks the stored string equals the given bytes.">`check_label`</Tooltip> | 726 | 883 | 1,006 | 2,418 |
+    | <Tooltip tip="Checks the stored string equals the given bytes.">`check_label`</Tooltip> | 700 | 883 | 1,006 | 2,418 |
 
     #### Events
 
@@ -155,14 +155,14 @@ Pick a runtime, a program and a metric to compare frameworks side by side.
     | --- | --- | --- | --- | --- |
     | <Tooltip tip="bump_slot called without its optional slot account, so nothing is written.">`bump_slot_absent`</Tooltip> | 401 | 401 | 410 | 564 |
     | <Tooltip tip="bump_slot called with the optional slot account, which adds 1 to its value.">`bump_slot_present`</Tooltip> | 647 | 691 | 795 | 2,860 |
-    | <Tooltip tip="Checks the slot account's value equals the argument.">`check_slot`</Tooltip> | 674 | 680 | 673 | 2,152 |
+    | <Tooltip tip="Checks the slot account's value equals the argument.">`check_slot`</Tooltip> | 647 | 653 | 673 | 2,152 |
 
     #### Account creation and size
 
     | Instruction | Naclac bytemuck | Naclac wincode | Naclac borsh | Anchor v1 (borsh) |
     | --- | --- | --- | --- | --- |
     | <Tooltip tip="Creates the scalars PDA for the authority, measuring the cost of account creation.">`init_scalars`</Tooltip> | 2,407 | 2,535 | 2,985 | 5,825 |
-    | **`.so` size** | 65,376 bytes | 86,320 bytes | 128,560 bytes | 313,968 bytes |
+    | **`.so` size** | 66,184 bytes | 86,080 bytes | 128,352 bytes | 313,968 bytes |
   </Tab>
   <Tab title="Pinocchio runtime">
     Naclac on the Pinocchio runtime compared with Anchor v2 and Quasar.
@@ -185,9 +185,9 @@ Pick a runtime, a program and a metric to compare frameworks side by side.
     | Instruction | Naclac bytemuck | Naclac wincode | Anchor v2 | Quasar |
     | --- | --- | --- | --- | --- |
     | <Tooltip tip="Creates the escrow PDA with the offer (mints and amounts), then transfers amount A from the maker into the vault.">`make`</Tooltip> | 3,727 | 4,242 | 8,803 | 3,769 |
-    | <Tooltip tip="The taker pays amount B to the maker. The escrow PDA signs to send amount A from the vault to the taker, then the vault and escrow are closed to the maker.">`take`</Tooltip> | 4,706 | 5,528 | 17,837 | 4,731 |
-    | <Tooltip tip="The escrow PDA signs to return amount A from the vault to the maker, then the vault and escrow are closed to the maker.">`cancel`</Tooltip> | 3,253 | 3,774 | 11,870 | 3,313 |
-    | **`.so` size** | 26,720 bytes | 35,400 bytes | 66,888 bytes | 30,392 bytes |
+    | <Tooltip tip="The taker pays amount B to the maker. The escrow PDA signs to send amount A from the vault to the taker, then the vault and escrow are closed to the maker.">`take`</Tooltip> | 4,705 | 5,509 | 17,837 | 4,731 |
+    | <Tooltip tip="The escrow PDA signs to return amount A from the vault to the maker, then the vault and escrow are closed to the maker.">`cancel`</Tooltip> | 3,254 | 3,750 | 11,870 | 3,313 |
+    | **`.so` size** | 26,672 bytes | 35,288 bytes | 66,888 bytes | 30,392 bytes |
 
     ### Treasury
 
@@ -199,19 +199,19 @@ Pick a runtime, a program and a metric to compare frameworks side by side.
     | <Tooltip tip="Admin only. Adds a member, rejecting duplicates and a full member list.">`add_member`</Tooltip> | 116 | 471 | 201 | 192 |
     | <Tooltip tip="Admin only. Removes a member, as long as more members than the threshold remain.">`remove_member`</Tooltip> | 197 | 483 | 282 | 252 |
     | <Tooltip tip="Admin only. Switches the treasury between Active and Paused. Setting the current status fails.">`set_status`</Tooltip> | 96 | 414 | 182 | 182 |
-    | <Tooltip tip="Transfers lamports from the depositor into the vault PDA. The treasury must be Active and the amount above 0.">`deposit`</Tooltip> | 1,776 | 2,144 | 3,604 | 1,965 |
+    | <Tooltip tip="Transfers lamports from the depositor into the vault PDA. The treasury must be Active and the amount above 0.">`deposit`</Tooltip> | 1,761 | 2,127 | 3,604 | 1,965 |
     | <Tooltip tip="A member creates a proposal PDA to pay a recipient before a deadline. Takes an optional note account and increments it when present.">`propose`</Tooltip> | 2,200 | 2,943 | 2,344 | 2,200 |
     | <Tooltip tip="Records approvals from members passed as signing remaining accounts. Each must be a member and approve only once.">`approve`</Tooltip> | 335 | 970 | 460 | 399 |
-    | <Tooltip tip="A member executes a proposal with enough approvals before its deadline. The vault PDA signs a SOL transfer to the recipient and a CPI event is emitted.">`execute`</Tooltip> | 3,140 | 3,902 | 5,793 | 3,592 |
+    | <Tooltip tip="A member executes a proposal with enough approvals before its deadline. The vault PDA signs a SOL transfer to the recipient and a CPI event is emitted.">`execute`</Tooltip> | 3,126 | 3,887 | 5,793 | 3,592 |
     | <Tooltip tip="Closes an executed proposal and returns its rent to the proposer.">`close_proposal`</Tooltip> | 107 | 600 | 201 | 155 |
     | <Tooltip tip="Creates a note PDA for the authority with an id and a count.">`init_note`</Tooltip> | 1,824 | 1,846 | 1,979 | 1,893 |
     | <Tooltip tip="Reallocates a note account to a new size, paid by the authority.">`resize_note`</Tooltip> | 1,480 | 1,523 | 1,611 | 1,520 |
-    | <Tooltip tip="Moves an amount of count from one note to another. Both notes must belong to the authority.">`merge_notes`</Tooltip> | 143 | 323 | 278 | 238 |
-    | **`.so` size** | 40,376 bytes | 54,832 bytes | 74,352 bytes | 45,040 bytes |
+    | <Tooltip tip="Moves an amount of count from one note to another. Both notes must belong to the authority.">`merge_notes`</Tooltip> | 142 | 323 | 278 | 238 |
+    | **`.so` size** | 40,384 bytes | 54,856 bytes | 74,352 bytes | 45,040 bytes |
 
     ### Types lab
 
-    What each field type and account feature costs. Each group has its own small account and a `touch_*` baseline that loads the account and does nothing, so subtract the baseline from a row to get the cost of the feature itself. A dash means the framework has no counterpart for that type. `touch_scalars_mut` is a diagnostic that loads the same account writable and does nothing. On Naclac's Solana bytemuck program it costs 25 compute units less than the read-only `touch_scalars`, so writes on that program read below the read-only baseline; the cause is not known yet and is described in `RESULTS.md` on GitHub.
+    What each field type and account feature costs. Each group has its own small account and a `touch_*` baseline that loads the account and does nothing, so subtract the baseline from a row to get the cost of the feature itself. A dash means the framework has no counterpart for that type. `touch_scalars_mut` is a diagnostic that loads the same account writable and does nothing.
 
     #### Scalars and arrays
 
@@ -326,7 +326,7 @@ All results on this page were measured with these versions.
 
 | Tool | Version |
 | --- | --- |
-| Naclac | 0.1.0, commit `a9348cf` of `pending` for Counter and Escrow, commit `0738ad6` for Treasury, commit `5961535` for Types lab |
+| Naclac | 0.1.0, commit `a9348cf` of `pending` for Counter, commit `9baf5bc` for Escrow, Treasury and Types lab |
 | Anchor v1 | 1.2.2 |
 | Anchor v2 | 2.0.0-rc.4, commit `abde9c2` |
 | Quasar | `master`, commit `b0de7db` |
@@ -360,25 +360,25 @@ export const BenchChart = () => {
       frameworks: ["Naclac bytemuck", "Naclac wincode", "Naclac borsh", "Anchor v1 (borsh)"],
       programs: {
         Counter: { initialize: [2390, 2473, 2630, 5368], increment: [967, 1105, 1215, 3323], decrement: [964, 1102, 1212, 3325], size: [15528, 17912, 19632, 144048] },
-        Escrow: { make: [5509, 6090, 6318, 11064], take: [7840, 8600, 8822, 15791], cancel: [5322, 5842, 6084, 9844], size: [30472, 39128, 61560, 213448] },
+        Escrow: { make: [5509, 6090, 6318, 11064], take: [7821, 8581, 8805, 15767], cancel: [5301, 5823, 6065, 9844], size: [30416, 39104, 61552, 213448] },
         Treasury: {
           create_treasury: [3261, 3614, 3850, 7909], add_member: [477, 835, 1193, 1943], remove_member: [561, 868, 1619, 2290], set_status: [451, 801, 1393, 2077],
-          deposit: [2463, 2859, 3415, 5902], propose: [3012, 3791, 4716, 8233], approve: [878, 1587, 2330, 3007], execute: [4585, 5394, 6600, 10512],
+          deposit: [2450, 2845, 3398, 5902], propose: [3012, 3791, 4716, 8233], approve: [878, 1587, 2330, 3007], execute: [4571, 5380, 6586, 10512],
           close_proposal: [608, 1104, 1652, 1698], init_note: [2491, 2642, 2813, 5610], resize_note: [2111, 2229, 2427, 3976], merge_notes: [612, 875, 1222, 2575],
-          size: [42848, 55488, 87648, 264880],
+          size: [42840, 55472, 87624, 264880],
         },
         "Types lab": {
-          touch_scalars: [681, 707, 911, 2269], touch_scalars_mut: [656, 797, 1273, 3295], set_u64: [663, 806, 1288, 3300], check_u64: [692, 716, 926, 2275], set_u128: [665, 806, 1292, 3304], check_u128: [695, 719, 928, 2278],
-          set_bool: [668, 808, 1287, 3301], check_bool: [697, 719, 926, 2278], set_address: [677, 823, 1356, 3333], check_address: [723, 745, 973, 2305], set_bytes: [665, 809, 1325, 3316], check_bytes: [694, 718, 952, 2291], set_array: [667, 811, 1360, 3317], check_array: [694, 718, 989, 2289],
-          touch_colors: [655, 690, 729, 2171], set_color: [657, 739, 862, 2860], check_color: [677, 700, 774, 2179],
-          touch_actions: [651, 732, 739, 2212], set_action: [714, 849, 988, 3002], check_action: [708, 786, 833, 2267],
-          touch_maybes: [683, 692, 698, 2170], set_some: [668, 791, 856, 2904], clear_maybe: [662, 790, 819, 2870], check_some: [696, 704, 715, 2176], check_none: [687, 693, 699, 2169],
-          touch_scores: [683, 727, 710, 2172], push_score: [678, 928, 1017, 3062], pop_score: [697, 875, 1043, 3105], check_scores: [703, 776, 794, 2233],
-          touch_labels: [683, 733, 753, 2202], set_label: [760, 988, 1071, 3086], clear_label: [682, 960, 1081, 3115], check_label: [726, 883, 1006, 2418],
+          touch_scalars: [655, 707, 911, 2269], touch_scalars_mut: [656, 797, 1273, 3295], set_u64: [663, 806, 1288, 3300], check_u64: [666, 716, 926, 2275], set_u128: [665, 806, 1292, 3304], check_u128: [669, 719, 928, 2278],
+          set_bool: [668, 808, 1287, 3301], check_bool: [671, 719, 926, 2278], set_address: [677, 823, 1356, 3333], check_address: [697, 745, 973, 2305], set_bytes: [665, 809, 1325, 3316], check_bytes: [668, 718, 952, 2291], set_array: [667, 811, 1360, 3317], check_array: [668, 718, 989, 2289],
+          touch_colors: [655, 664, 729, 2171], set_color: [657, 739, 862, 2860], check_color: [677, 674, 774, 2179],
+          touch_actions: [651, 732, 739, 2212], set_action: [687, 837, 977, 3002], check_action: [708, 786, 833, 2267],
+          touch_maybes: [657, 692, 698, 2170], set_some: [668, 791, 856, 2904], clear_maybe: [662, 790, 819, 2870], check_some: [670, 704, 715, 2176], check_none: [661, 693, 699, 2169],
+          touch_scores: [657, 727, 710, 2172], push_score: [678, 928, 1017, 3062], pop_score: [697, 875, 1043, 3105], check_scores: [677, 776, 794, 2233],
+          touch_labels: [657, 733, 753, 2202], set_label: [760, 988, 1071, 3086], clear_label: [682, 960, 1081, 3115], check_label: [700, 883, 1006, 2418],
           noop: [266, 266, 267, 329], emit_log_event: [552, 590, 629, 633], emit_cpi_event: [1866, 1899, 1948, 2409],
-          bump_slot_absent: [401, 401, 410, 564], bump_slot_present: [647, 691, 795, 2860], check_slot: [674, 680, 673, 2152],
+          bump_slot_absent: [401, 401, 410, 564], bump_slot_present: [647, 691, 795, 2860], check_slot: [647, 653, 673, 2152],
           init_scalars: [2407, 2535, 2985, 5825],
-          size: [65376, 86320, 128560, 313968],
+          size: [66184, 86080, 128352, 313968],
         },
       },
     },
@@ -386,12 +386,12 @@ export const BenchChart = () => {
       frameworks: ["Naclac bytemuck", "Naclac wincode", "Anchor v2", "Quasar"],
       programs: {
         Counter: { initialize: [1779, 1798, 1879, 1868], increment: [644, 769, 901, 691], decrement: [646, 773, 903, 694], size: [9952, 11624, 12672, 10960] },
-        Escrow: { make: [3727, 4242, 8803, 3769], take: [4706, 5528, 17837, 4731], cancel: [3253, 3774, 11870, 3313], size: [26720, 35400, 66888, 30392] },
+        Escrow: { make: [3727, 4242, 8803, 3769], take: [4705, 5509, 17837, 4731], cancel: [3254, 3750, 11870, 3313], size: [26672, 35288, 66888, 30392] },
         Treasury: {
           create_treasury: [2463, 2871, 2648, 2537], add_member: [116, 471, 201, 192], remove_member: [197, 483, 282, 252], set_status: [96, 414, 182, 182],
-          deposit: [1776, 2144, 3604, 1965], propose: [2200, 2943, 2344, 2200], approve: [335, 970, 460, 399], execute: [3140, 3902, 5793, 3592],
-          close_proposal: [107, 600, 201, 155], init_note: [1824, 1846, 1979, 1893], resize_note: [1480, 1523, 1611, 1520], merge_notes: [143, 323, 278, 238],
-          size: [40376, 54832, 74352, 45040],
+          deposit: [1761, 2127, 3604, 1965], propose: [2200, 2943, 2344, 2200], approve: [335, 970, 460, 399], execute: [3126, 3887, 5793, 3592],
+          close_proposal: [107, 600, 201, 155], init_note: [1824, 1846, 1979, 1893], resize_note: [1480, 1523, 1611, 1520], merge_notes: [142, 323, 278, 238],
+          size: [40384, 54856, 74352, 45040],
         },
         "Types lab": {
           touch_scalars: [291, 327, 532, 346], touch_scalars_mut: [292, 409, 531, 345], set_u64: [297, 445, 544, 358], check_u64: [307, 341, 547, 359], set_u128: [299, 448, 544, 358], check_u128: [311, 343, 548, 364],
